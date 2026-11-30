@@ -34,6 +34,7 @@ def default_config_path() -> Path:
 
 
 def load_config(filename: str | Path) -> Config:
+    """Read JSON from a regular file and report how to create a missing config."""
     path = user_path(filename).absolute()
     try:
         if not path.is_file():
@@ -72,12 +73,15 @@ def validate_config(raw, path: Path) -> Config:
 
     def number(key, default, positive=False):
         value = raw.get(key, default)
+        # Reject bools and non-finite floats. Python ints are always finite, even
+        # if too large to convert to a float for math.isfinite().
         if type(value) not in (int, float):
             raise AppError(f"Configuration {key} must be a finite number.")
-        if value < 0 or (positive and value == 0) or value > 1e12:
-            raise AppError(f"Configuration {key} must be {'greater than zero' if positive else 'nonnegative'} and at most 1e12.")
-        if not math.isfinite(value):
+        if isinstance(value, float) and not math.isfinite(value):
             raise AppError(f"Configuration {key} must be a finite number.")
+        if value < 0 or (positive and value == 0) or value > 1e12:
+            minimum = "greater than zero" if positive else "nonnegative"
+            raise AppError(f"Configuration {key} must be {minimum} and at most 1e12.")
         return value
 
     source = directory("source_dir")
@@ -91,8 +95,13 @@ def validate_config(raw, path: Path) -> Config:
         raise AppError("source_dir and repository_dir must be outside and disjoint from each other.")
     if restore and (not disjoint(restore, source) or not disjoint(restore, repository)):
         raise AppError("restore_dir must be outside and disjoint from the source and repository.")
-    return Config(source, repository, restore, number("minimum_free_mib", DEFAULT_MINIMUM_FREE_MIB),
-                  number("overdue_hours", DEFAULT_OVERDUE_HOURS, True))
+    return Config(
+        source_dir=source,
+        repository_dir=repository,
+        restore_dir=restore,
+        minimum_free_mib=number("minimum_free_mib", DEFAULT_MINIMUM_FREE_MIB),
+        overdue_hours=number("overdue_hours", DEFAULT_OVERDUE_HOURS, positive=True),
+    )
 
 
 def setup_config(path: Path) -> Config | None:

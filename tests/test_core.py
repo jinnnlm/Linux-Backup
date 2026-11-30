@@ -163,6 +163,18 @@ class BaselineTests(TemporarySource):
             self.assertIn(phrase, text)
         self.assertFalse(self.config.repository_dir.exists())
 
+    def test_status_rejects_nonregular_legacy_attempt_log(self):
+        create_baseline(self.config)
+        log = self.config.repository_dir / "attempts.jsonl"
+        os.mkfifo(log)
+        entry = Path(__file__).resolve().parents[1] / "file_audit_backup.py"
+        result = subprocess.run(
+            [sys.executable, str(entry), "--config", str(self.config_file()), "status"],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"Expected a regular file: {log}", result.stderr)
+
 
 @unittest.skipUnless(RSYNC, "Linux with real rsync required")
 class BackupIntegrationTests(TemporarySource):

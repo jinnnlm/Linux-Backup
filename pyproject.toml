@@ -19,6 +19,10 @@ authors = [
 classifiers = ["Environment :: Console", "Operating System :: POSIX :: Linux"]
 dependencies = []
 
+[project.urls]
+Repository = "https://github.com/jinnnlm/Linux-Backup"
+Issues = "https://github.com/jinnnlm/Linux-Backup/issues"
+
 [project.scripts]
 linux-backup = "integrity_backup.cli:main"
 

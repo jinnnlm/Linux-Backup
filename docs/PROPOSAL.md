@@ -2,10 +2,10 @@
 
 ## 1. Student Information
 
-Student names: Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque  
-Course/Section: CIT 244 / [SECTION]  
-Date Submitted: [DATE]  
-Contact: jimlloyd.mondragon@wvsu.edu.ph
+- Student names: Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque
+- Course/Section: CIT 244 / BSIT-4A
+- Date Submitted: December 04, 2026
+- Contact: jimlloyd.mondragon@wvsu.edu.ph
 
 ## 2. Project Title
 
@@ -42,4 +42,4 @@ Kali Linux in VMware is the target. Students run the app, tests, demo, and user 
 - [x] Professional Documentation (30%): standalone [README.md](../README.md) covering installation, setup, operation, scheduling, updates, and removal.
 - [x] Demonstration materials (10%): repeatable demo, a deliberate failure, and [presentation and evidence steps](DEMO.md). Capture the final installed version and scheduled backup on Kali for submission.
 
-Reference: `CIT 244 Final Project -Requirement.docx`, supplied with the workspace. The proposal and deliverables follow its four components and weights. Fill in the section and submission date before handing in the project.
+The project is MIT-licensed and hosted at [jinnnlm/Linux-Backup](https://github.com/jinnnlm/Linux-Backup). The supplied `CIT 244 Final Project -Requirement.docx` defines the four deliverables and their weights. [MIT License](../LICENSE) · [GitHub Issues](https://github.com/jinnnlm/Linux-Backup/issues)

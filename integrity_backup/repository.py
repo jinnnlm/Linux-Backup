@@ -7,10 +7,11 @@ import uuid
 
 from .errors import AppError, RepositoryBusy
 from .manifests import VERSION, atomic_json, parse_time, read_json, utc_now, validate
-from .paths import no_symlinks, snapshot_id
+from .paths import no_symlinks, plain_file, snapshot_id
 
 
 def require_linux():
+    """Reject operations that need Linux while allowing portable help and tests."""
     if not sys.platform.startswith("linux"):
         raise AppError("Run this command in Linux, such as Kali in VMware.")
 
@@ -23,6 +24,7 @@ class Repository:
         self.snapshots_dir = self.root / "snapshots"
 
     def check_identity(self):
+        """Require a repository to belong to this config's canonical source."""
         no_symlinks(self.root)
         marker = self.root / "repository.json"
         if not self.root.exists():
@@ -39,6 +41,7 @@ class Repository:
 
     @contextmanager
     def lock(self):
+        """Hold the repository's nonblocking writer lock for the whole operation."""
         require_linux()
         import fcntl  # Import here so help also works outside Linux.
         no_symlinks(self.root)
@@ -57,6 +60,7 @@ class Repository:
             os.close(descriptor)  # Closing also releases flock, including on error.
 
     def baseline(self):
+        """Read the separately approved baseline and validate its source."""
         self.check_identity()
         no_symlinks(self.baseline_path)
         if not self.baseline_path.exists():
@@ -64,6 +68,7 @@ class Repository:
         return validate(read_json(self.baseline_path), "baseline", self.config.source_dir)
 
     def snapshots(self):
+        """List verified manifests newest-first, independently of staging."""
         self.check_identity()
         no_symlinks(self.snapshots_dir)
         if not self.snapshots_dir.exists():
@@ -79,6 +84,7 @@ class Repository:
         return sorted(snapshots, key=lambda m: (parse_time(m["created_at"]), m["id"]), reverse=True)
 
     def snapshot(self, identity):
+        """Validate the requested ID, its manifest, and its data directory."""
         self.check_identity()
         folder = self.snapshots_dir / snapshot_id(identity)
         no_symlinks(folder)
@@ -91,14 +97,21 @@ class Repository:
         return data
 
     def record_attempt(self, outcome, identity=None, error=None):
-        record = {"version": VERSION, "source": str(self.config.source_dir),
-                  "time": utc_now(), "outcome": outcome, "snapshot_id": identity,
-                  "error": str(error)[:2000] if error else None}
+        """Append an outcome without rewriting previous attempts."""
+        record = {
+            "version": VERSION,
+            "source": str(self.config.source_dir),
+            "time": utc_now(),
+            "outcome": outcome,
+            "snapshot_id": identity,
+            "error": str(error)[:2000] if error else None,
+        }
         # An interrupted or disk-full write cannot truncate earlier attempt history.
         stamp = record["time"].replace(":", "")
         atomic_json(self.root / "attempts" / f"{stamp}-{uuid.uuid4().hex}.json", record)
 
     def latest_attempt(self):
+        """Read the latest outcome, including the legacy log when needed."""
         self.check_identity()
         attempts = self.root / "attempts"
         no_symlinks(attempts)
@@ -115,6 +128,7 @@ class Repository:
             return None
         last = None
         try:
+            plain_file(log)  # Malformed metadata such as a FIFO must not block status.
             with log.open(encoding="utf-8") as stream:
                 for line in stream:
                     if line.strip():

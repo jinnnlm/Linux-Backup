@@ -14,6 +14,8 @@ from .paths import disjoint, no_symlinks, open_directory, relative_file, user_pa
 from .repository import Repository, require_linux
 from .scanner import digest_stream, scan
 
+MIB = 1024 * 1024
+
 
 def create_baseline(config, *, replace=False):
     """Record explicit approval independently of the snapshot history."""
@@ -48,16 +50,33 @@ def compare_files(approved, current, snapshots=()):
         if categories:
             for category in categories:
                 totals[category] += 1
-            match = next((s["id"] for s in ordered
-                          if s["files"].get(path, {}).get("sha256") == before["sha256"]
-                          and s["files"].get(path, {}).get("mode") == before["mode"]), None) if before else None
-            changes.append({"path": path, "categories": categories, "snapshot_id": match,
-                            "recovery": "Approved version available" if match else
-                            ("No approved baseline version" if before is None else "No matching snapshot")})
-    return {"changes": changes, "totals": totals, "changed_paths": len(changes), "scanned_files": len(current)}
+            match = None
+            recovery = "No approved baseline version"
+            if before is not None:
+                recovery = "No matching snapshot"
+                # Approval requires both the original bytes and access mode.
+                for snapshot in ordered:
+                    saved = snapshot["files"].get(path)
+                    if saved and saved["sha256"] == before["sha256"] and saved["mode"] == before["mode"]:
+                        match = snapshot["id"]
+                        recovery = "Approved version available"
+                        break
+            changes.append({
+                "path": path,
+                "categories": categories,
+                "snapshot_id": match,
+                "recovery": recovery,
+            })
+    return {
+        "changes": changes,
+        "totals": totals,
+        "changed_paths": len(changes),
+        "scanned_files": len(current),
+    }
 
 
 def audit(config):
+    """Compare the live source to user approval and locate matching snapshots."""
     repo = Repository(config)
     baseline = repo.baseline()  # Fail before scanning if trust metadata is missing/corrupt.
     current = scan(config.source_dir)
@@ -70,6 +89,7 @@ def audit(config):
 
 
 def free_space(repository):
+    """Return available bytes on the destination filesystem, even on first use."""
     existing = repository
     while not existing.exists():
         existing = existing.parent
@@ -77,12 +97,14 @@ def free_space(repository):
 
 
 def run_rsync(source, data, files, previous=None):
+    """Copy scanned files into staging, reusing unchanged inodes when possible."""
     executable = shutil.which("rsync")
     if not executable:
         raise AppError("rsync is missing. Install it on Kali with: sudo apt install rsync")
     args = [executable, "--recursive", "--perms", "--times", "--modify-window=-1", "--checksum",
             "--no-links", "--no-specials", "--no-devices", "--from0", "--files-from=-"]
     if previous:
+        # --link-dest can reuse an unchanged inode. Writes stay in the fresh stage.
         args.append(f"--link-dest={previous}")
     args.extend(["--", str(source) + "/", str(data) + "/"])
     # Only scanner-approved regular file paths are copied. NUL framing handles spaces
@@ -90,8 +112,12 @@ def run_rsync(source, data, files, previous=None):
     file_list = b"".join(os.fsencode("./" + path) + b"\x00" for path in sorted(files))
     result = subprocess.run(args, input=file_list, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     if result.returncode:
-        detail = result.stderr.decode("utf-8", errors="replace").strip()
-        raise AppError(f"rsync failed (exit {result.returncode}): {detail}. Check disk space and permissions, then retry with a quiet source.")
+        # A partial-transfer exit also fails the backup, even if some files arrived.
+        detail = result.stderr.decode("utf-8", errors="replace").strip() or "No diagnostic output"
+        raise AppError(
+            f"rsync failed (exit {result.returncode}): {detail}. "
+            "Check disk space and permissions, then retry with a quiet source."
+        )
 
 
 def backup(config):
@@ -103,8 +129,11 @@ def backup(config):
     with repo.lock():
         try:
             available = free_space(repo.root)
-            if available < config.minimum_free_mib * 1024 * 1024:
-                raise AppError(f"Insufficient free space: {available / 1048576:.1f} MiB available; minimum is {config.minimum_free_mib:g} MiB. Free space or lower the configured threshold.")
+            if available < config.minimum_free_mib * MIB:
+                raise AppError(
+                    f"Insufficient free space: {available / MIB:.1f} MiB available, "
+                    f"{config.minimum_free_mib:g} MiB required. Free space or lower the configured threshold."
+                )
             before = scan(config.source_dir)
             completed = repo.snapshots()
             previous = repo.snapshots_dir / completed[0]["id"] / "data" if completed else None
@@ -191,8 +220,8 @@ def restore(config, identity, path, output_dir):
             temp_fd = os.open(candidate, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=destination_fd)
             temporary_name = candidate
             with os.fdopen(temp_fd, "w+b") as exported:
-                # Independent bytes, not a hard link to immutable snapshot data.
-                shutil.copyfileobj(recovered, exported, length=1024 * 1024)
+                # Copy the bytes so edits to the recovered file cannot affect a snapshot.
+                shutil.copyfileobj(recovered, exported, length=MIB)
                 exported.flush()
                 exported.seek(0)
                 if digest_stream(exported) != entry["sha256"]:
@@ -200,8 +229,8 @@ def restore(config, identity, path, output_dir):
                 os.fchmod(exported.fileno(), entry["mode"])
                 os.fsync(exported.fileno())
         try:
-            # link() provides an atomic no-overwrite publication of OUR independent
-            # temp copy. unlink(temp) leaves one independent exported file.
+            # Publish the checked temporary copy atomically and fail if the name
+            # has become occupied since the earlier destination check.
             os.link(temporary_name, parts[-1], src_dir_fd=destination_fd, dst_dir_fd=destination_fd, follow_symlinks=False)
         except FileExistsError as exc:
             raise AppError(f"Output already exists: {destination}") from exc
@@ -220,6 +249,7 @@ def restore(config, identity, path, output_dir):
 
 
 def status(config):
+    """Summarize capacity, approval, backup age, and the latest attempt."""
     repo = Repository(config)
     snapshots = repo.snapshots()
     latest = snapshots[0] if snapshots else None
@@ -229,9 +259,20 @@ def status(config):
         baseline_state = f"Trusted baseline ready (approved at {base['created_at']})"
     except AppError as exc:
         baseline_state = str(exc)
-    age = (datetime.now(timezone.utc) - parse_time(latest["created_at"])).total_seconds() / 3600 if latest else None
-    return {"source_dir": str(config.source_dir), "repository_dir": str(config.repository_dir),
-            "baseline_state": baseline_state, "free_mib": available / 1048576,
-            "minimum_free_mib": config.minimum_free_mib, "low_space": available < config.minimum_free_mib * 1048576,
-            "latest": latest, "overdue": age is None or age > config.overdue_hours,
-            "overdue_hours": config.overdue_hours, "attempt": repo.latest_attempt()}
+    overdue = True
+    if latest:
+        elapsed = datetime.now(timezone.utc) - parse_time(latest["created_at"])
+        overdue = elapsed.total_seconds() / 3600 > config.overdue_hours
+    free_mib = available / MIB
+    return {
+        "source_dir": str(config.source_dir),
+        "repository_dir": str(config.repository_dir),
+        "baseline_state": baseline_state,
+        "free_mib": free_mib,
+        "minimum_free_mib": config.minimum_free_mib,
+        "low_space": free_mib < config.minimum_free_mib,
+        "latest": latest,
+        "overdue": overdue,
+        "overdue_hours": config.overdue_hours,
+        "attempt": repo.latest_attempt(),
+    }

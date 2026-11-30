@@ -23,11 +23,11 @@ sudo apt update
 sudo apt install git python3 python3-venv rsync cron pipx
 ```
 
-Replace **`GITHUB_OWNER`** and **`REPOSITORY`** below with the published GitHub owner and repository name. These placeholders remain until the team creates and verifies the remote.
+Clone the [Linux Backup repository](https://github.com/jinnnlm/Linux-Backup) and install from the clone.
 
 ```bash
-git clone https://github.com/GITHUB_OWNER/REPOSITORY.git
-cd REPOSITORY
+git clone https://github.com/jinnnlm/Linux-Backup.git
+cd Linux-Backup
 pipx ensurepath
 pipx install .
 linux-backup --help
@@ -41,26 +41,43 @@ If `linux-backup` is absent from PATH, open a new terminal. To use it immediatel
 
 Run all application commands, pipx commands, tests, and `crontab -e` as your normal user. Use `sudo` for installing system packages and enabling the cron service.
 
-## Set up and launch
+## One-time setup
 
-You can try the utility with a fresh workspace in your home directory. Keep this terminal open for the examples that use `$lab`.
+Use these commands for a fresh practice setup. If these directories contain a previous practice run, use fresh directories or continue that run from its existing baseline.
 
 ```bash
-lab=$(mktemp -d "$HOME/Linux Backup Lab.XXXXXX")
-mkdir -p "$lab/source/nested"
-printf 'Approved class notes\n' > "$lab/source/nested/team notes.txt"
-printf '%s\n' "$lab/source" "$lab/repository" "$lab/recovered"
+mkdir -p "$HOME/Documents/BackupPractice" \
+  "$HOME/Backups/BackupPractice" \
+  "$HOME/Recovered/BackupPractice"
+printf 'My original content\n' > "$HOME/Documents/BackupPractice/example.txt"
 linux-backup setup
 ```
 
-Enter the three printed paths in order. Press Enter at the two threshold prompts to accept **100 MiB** and **26 hours**. Setup stores absolute directory paths. It asks for `yes` before replacing an existing config, validates all values before saving, and publishes the JSON atomically. To try the sample while keeping an existing setup, use `linux-backup --config "$lab/config.json" setup` and include that option before the subcommand in the examples below.
+Enter one answer at a time and press **Enter** after each response. Type the path shown in the table, including `~`. Linux Backup expands it to your home directory.
 
-Launch the menu from your home directory or any other directory. An interactive launch with no config offers to run setup. An unattended command reports the missing config and how to create it.
+| Setup prompt | What to enter | Purpose |
+| --- | --- | --- |
+| Existing source directory | `~/Documents/BackupPractice` | Folder containing the working `example.txt`. |
+| Separate backup repository | `~/Backups/BackupPractice` | Location for the baseline, snapshots, and attempt history. |
+| Separate restore output folder | `~/Recovered/BackupPractice` | Default destination for independent recovered copies. |
+| Minimum free space (MiB) `[100]` | Press Enter to use **100 MiB** | Refuse a backup if less space is available and warn about low space in status. |
+| Overdue after (hours) `[26]` | Press Enter to use **26 hours** | Mark backup status overdue when the latest verified snapshot is older than this. |
+
+By default, setup saves to `~/.config/linux-backup/config.json`. An absolute `XDG_CONFIG_HOME` places it at `$XDG_CONFIG_HOME/linux-backup/config.json`. Setup validates the answers and saves absolute directory paths. If a config already exists, type `yes` at the replacement prompt to proceed. Any other answer cancels setup. To keep your regular config and try the example separately, run `linux-backup --config "$HOME/backup-practice-config.json" setup`, then pass the same `--config` before every subcommand in the walkthrough.
+
+### Everyday launch
+
+After setup, run `linux-backup` from any directory to open the numbered menu. An interactive launch with a missing config offers setup. An unattended command reports the missing file and how to create it.
 
 ```bash
 cd "$HOME"
 linux-backup
-linux-backup --config '/absolute/path with spaces/config.json' menu
+```
+
+Use `--config` before the subcommand to select a different configuration. For example, after `bash scripts/demo.sh` generates `demo/config.json`, run this from the checkout directory. Use the absolute path to that file when launching from elsewhere.
+
+```bash
+linux-backup --config demo/config.json menu
 ```
 
 ### Add Linux Backup to the desktop applications menu
@@ -73,28 +90,49 @@ python3 scripts/install_launcher.py
 python3 scripts/install_launcher.py "${PIPX_BIN_DIR:-$HOME/.local/bin}/linux-backup"
 ```
 
+## Numbered menu controls
+
+| Number | Label | Purpose | Required inputs |
+| --- | --- | --- | --- |
+| 1 | Create Baseline | Approve the current source files and access modes. | None for a new baseline. Type `yes` to replace an existing one. |
+| 2 | Run Audit | Show changes from the baseline and the snapshot ID that matches each recoverable approved version. | None. A baseline must exist. |
+| 3 | Run Backup | Create and verify a snapshot from the current source. | None. `rsync` and sufficient free space are required. |
+| 4 | List Snapshots | Show completed snapshot IDs and UTC timestamps. | None. |
+| 5 | Restore File | Verify a file in the selected snapshot and save an independent copy. | Snapshot ID, file path relative to the source, destination, and `yes` to confirm. Press Enter for the configured destination. |
+| 6 | Backup Status | Show baseline state, free space, latest verified backup, backup age, and latest attempt. | None. |
+| 7 | Exit | Close the menu. | None. |
+
+For `BackupPractice/example.txt`, enter `example.txt` as the relative file path. A nested file would use a path such as `notes/example.txt`. Copy the full snapshot ID from the audit recommendation or the snapshot list. For a restore, review the displayed ID, file, and destination before typing `yes`. Pressing Enter at the destination prompt selects `~/Recovered/BackupPractice` for the sample setup. An existing baseline is separate from your backups. Replace it only when you intend to approve the current source as the new reference.
+
+For a first menu run, choose **1** to approve `example.txt`, **3** to create its first snapshot, **2** to see `No changes`, then **6** to check status. The menu returns after each action. Invalid numbers or text print an error and prompt again. An expected operation error appears on stderr and returns you to the menu. EOF closes the menu with exit `0`. Ctrl+C stops the application with exit `130`.
+
 ## First backup, audit, and restore
 
-Use the sample source created above. Approve it and back it up before editing the file. Use the usual config from `setup` or pass the explicit sample config to every command.
+Use the practice configuration created above. If you already chose options **1** and **3** in the menu, go straight to the edit step. Otherwise, approve `example.txt` while it contains `My original content`, then make the first snapshot.
 
 ```bash
 linux-backup baseline
 linux-backup backup
-printf 'These notes were edited\n' > "$lab/source/nested/team notes.txt"
+```
+
+Edit the working file, save a second snapshot, and audit against the original baseline.
+
+```bash
+printf 'My edited content\n' > "$HOME/Documents/BackupPractice/example.txt"
 linux-backup backup
-linux-backup audit --report "$lab/audit.txt"
+linux-backup audit --report "$HOME/Recovered/BackupPractice/audit.txt"
 linux-backup snapshots
 ```
 
-The audit reports `nested/team notes.txt` as `content-modified`. Its **Approved-version snapshot** is the first saved ID. The **Latest verified backup** is the second ID. Copy the first ID printed in the audit row into the command below.
+The audit marks `example.txt` as `content-modified`. Its **Approved-version snapshot** is the older snapshot containing `My original content`. The **Latest verified backup** is the newer snapshot containing `My edited content`. Replace **`SNAPSHOT_ID`** in the restore command with the full ID shown beside **Approved-version snapshot** for `example.txt`.
 
 ```bash
-linux-backup restore SNAPSHOT_ID 'nested/team notes.txt' --output-dir "$lab/recovered"
-cat "$lab/recovered/nested/team notes.txt"
+linux-backup restore SNAPSHOT_ID example.txt --output-dir "$HOME/Recovered/BackupPractice"
+cat "$HOME/Recovered/BackupPractice/example.txt"
 linux-backup status
 ```
 
-The output file contains `Approved class notes` and keeps the recorded access permissions. It is an independent copy at `$lab/recovered/nested/team notes.txt`. The edited file stays in `$lab/source`. An existing output causes an error. In the menu, choose **5**, enter the same snapshot ID and file path, press Enter for the configured destination, and type `yes` after reviewing the selection. For a second practice restore, enter a fresh destination.
+`cat` prints `My original content`. Restore produces an independent copy at `~/Recovered/BackupPractice/example.txt` with the approved access mode. A restore to an existing file gives an error. To repeat the exercise with the menu, choose **5** and enter a new destination folder.
 
 ## Command and configuration reference
 
@@ -112,8 +150,6 @@ Place `--config PATH` before the subcommand. The default is `linux-backup/config
 | `linux-backup restore SNAPSHOT_ID RELATIVE_FILE --output-dir DIRECTORY` | Export one relative file path from a completed snapshot. The output directory is required for the command. Quote paths containing spaces. |
 | `linux-backup status` | Check baseline presence, free space, latest verified snapshot, overdue status and latest recorded attempt. This reads metadata without rehashing file contents. |
 
-The menu maps **1** to baseline, **2** to audit, **3** to backup, **4** to snapshot listing, **5** to restore, **6** to status, and **7** to exit. It asks for `yes` before replacing a baseline or restoring a file, and recovers from invalid choices or operation errors. End-of-input closes the menu. Ctrl+C stops the application. Use `audit --report` to save the text report.
-
 For development or scripted coursework, `python3 file_audit_backup.py` from the project root accepts the same commands, options and config default. To keep a checkout-local config, pass it explicitly, for example `python3 file_audit_backup.py --config config.json menu`. The demo always uses `--config demo/config.json` when invoked from the project root.
 
 To configure by hand, copy `config.example.json` to the default location or to a path passed with `--config`. Use three separate directories. The paths in the shipped example are relative to the location where you save it.
@@ -130,7 +166,7 @@ Directory values expand `~` and resolve relative to the **config file**, includi
 
 | Exit | Meaning |
 | --- | --- |
-| `0` | Operation complete, including audits with changes, normal menu exit, and setup declined explicitly. |
+| `0` | Operation complete, including audits with changes, menu exit or EOF, and setup declined explicitly. |
 | `1` | Operational or config error, or setup ended before input was complete. Read stderr for the cause. |
 | `2` | Invalid syntax. See `--help` or subcommand help. |
 | `3` | Another process holds the repository writer lock. Retry later. |
@@ -192,7 +228,7 @@ Keep the source quiet during a backup. If files change during copying, verificat
 
 ## Update and uninstall
 
-From the Git clone, pull from the configured remote, test, then rebuild the installed app from that checkout. Confirm `pipx list` identifies the intended `linux-backup` installation before replacing it.
+From the Git clone, confirm `git status --short` is clean and verify `origin` points to GitHub. Pull the update, run the tests and demo on the updated source, then rebuild the installed app from that checkout. Confirm `pipx list` identifies the intended `linux-backup` installation before replacing it.
 
 ```bash
 git pull --ff-only
@@ -213,7 +249,7 @@ The uninstall removes the installed program and the second command removes its m
 
 ## Development and VMware source transfer
 
-On Windows, edit `C:\Users\jinll\Desktop\CIT244-Linux-Backup` in VS Code. The VMware share `/mnt/hgfs/CIT244-Linux-Backup` shows the current Windows files. The earlier copy at `~/Projects/CIT244-Linux-Backup` is a separate copy and changes only when you copy files into it. A pipx installation is another copy and needs the explicit rebuild in the update section.
+On Windows, save your edits in `C:\Users\jinll\Desktop\CIT244-Linux-Backup`, or pull upstream changes into that checkout. The VMware share `/mnt/hgfs/CIT244-Linux-Backup` shows those Windows files. To update a separate Kali test copy, copy the updated source across the share using the steps below. When that copy passes verification, run `pipx install --force .` from it to update the installed command.
 
 In VMware **VM Settings → Options → Shared Folders**, share the Windows folder using the name `CIT244-Linux-Backup`. If the share is missing in Kali, install `open-vm-tools` and `open-vm-tools-desktop` if needed. Kali's additional VMware scripts, available through `kali-tweaks` → **Virtualization**, include the administrative mount helper `/usr/local/sbin/mount-shared-folders`. You can also mount just this share in your home directory with the VMware FUSE client. [Kali guest tools](https://www.kali.org/docs/virtualization/install-vmware-guest-tools/) · [VMware shared folders](https://knowledge.broadcom.com/external/article?legacyId=60262)
 
@@ -247,34 +283,50 @@ The suite uses real rsync and temporary files on Linux. Run it as a regular user
 
 ### Maintainer publication steps
 
-The GitHub owner, repository name, and visibility still need a team decision. Create the GitHub repository with that visibility and confirm the [proposed MIT license](LICENSE) before pushing. Check the existing Git state first. Initialize a repository only when the current workspace has none.
+This checkout uses branch `main` and remote `origin` at `https://github.com/jinnnlm/Linux-Backup.git`. Verify both before committing. Review the diffs and stage the intended source and documentation.
 
 ```bash
-git rev-parse --show-toplevel
-# Only if the command reports that this workspace is outside a repository
-git init -b main
-git status --short --ignored
+git status --short
 git branch --show-current
 git remote -v
+git diff --check
+git diff --stat
+git diff
 git add -- .gitignore .gitattributes LICENSE README.md pyproject.toml config.example.json file_audit_backup.py integrity_backup scripts tests docs
-git diff --cached --stat
-git diff --cached --name-only
-git commit -m "Finalize Linux Backup CIT 244 project"
+git diff --cached --check
+git diff --cached
+git commit -m "Improve Linux Backup setup guide and fix demo paths"
 ```
 
-Review the staged list for local configs, backups, demo evidence, archives, logs, and caches before committing. Keep the course DOCX as a local reference unless the team has permission to redistribute it. Set `origin` only when absent, after replacing the two placeholders. If a remote exists, inspect it and use the reviewed intended remote and branch.
+Keep local configs, backups, demo evidence, archives, logs, and caches out of the commit. Review what will go to `origin/main`, then push from the reviewed branch.
 
 ```bash
-git remote -v
-# Only if origin is absent and this is the verified repository address
-git remote add origin https://github.com/GITHUB_OWNER/REPOSITORY.git
 git remote get-url origin
-git branch --show-current
-git push -u origin HEAD
+git fetch origin
+git log --oneline origin/main..main
+git push origin main
 ```
 
-After publishing, replace the placeholder clone URL and verify `pipx install .` and `linux-backup --help` from a fresh clone. The [proposal](docs/PROPOSAL.md), [design and requirement mapping](docs/DESIGN.md), [demo](docs/DEMO.md), and [verification record](docs/VERIFICATION.md) accompany the project.
+After pushing the reviewed revision, verify `pipx install .` and `linux-backup --help` from a fresh GitHub clone. The [proposal](docs/PROPOSAL.md), [design and requirement mapping](docs/DESIGN.md), [demo](docs/DEMO.md), and [verification record](docs/VERIFICATION.md) accompany the project.
+
+## Source-file map
+
+| File | Responsibility |
+| --- | --- |
+| [file_audit_backup.py](file_audit_backup.py) | Checkout entry point. Calls the same CLI as the installed command. |
+| [cli.py](integrity_backup/cli.py) | Command parsing, numbered menu, shared dispatch, and exit codes. |
+| [config.py](integrity_backup/config.py), [config.example.json](config.example.json) | Interactive setup, defaults, directory and threshold validation, and an example config. |
+| [service.py](integrity_backup/service.py) | Baselines, audits, approved-version lookup, rsync staging and verification, restore, and status. |
+| [scanner.py](integrity_backup/scanner.py) | Streaming SHA-256 and file metadata capture for baselines and verification. |
+| [repository.py](integrity_backup/repository.py) | Repository identity, writer lock, snapshot lookup, and attempt history. |
+| [manifests.py](integrity_backup/manifests.py) | JSON schemas, validation, timestamps, and atomic metadata writes. |
+| [paths.py](integrity_backup/paths.py) | Containment, IDs, symlink rejection, and safe directory traversal. |
+| [presentation.py](integrity_backup/presentation.py) | Terminal summaries and saved audit reports. |
+| [demo.sh](scripts/demo.sh), [demo_workflow.py](scripts/demo_workflow.py) | Repeatable demo fixtures, assertions, and evidence output. |
+| [install_launcher.py](scripts/install_launcher.py) | Kali desktop menu launcher for the installed executable. |
+| [test_cli.py](tests/test_cli.py), [test_core.py](tests/test_core.py) | CLI, menu, setup, launcher, and backup/restore regression tests. |
+| [pyproject.toml](pyproject.toml) | Package metadata and the `linux-backup` console entry point. |
 
 ## License and support
 
-MIT is the proposed team license for 2026. Confirm the choice with the team before publication. Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque are the authors. Contact jimlloyd.mondragon@wvsu.edu.ph. After publication, the real GitHub repository's Issues page is another support route. [License text](LICENSE)
+Linux Backup is MIT-licensed. The 2026 copyright holders are Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque. Contact jimlloyd.mondragon@wvsu.edu.ph or report a problem through GitHub. [MIT License](LICENSE) · [GitHub Issues](https://github.com/jinnnlm/Linux-Backup/issues)

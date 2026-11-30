@@ -18,6 +18,7 @@ def user_path(value: str | Path) -> Path:
 
 
 def inside(path: Path, parent: Path) -> bool:
+    """Check lexical containment of paths after the caller validates them."""
     return path == parent or parent in path.parents
 
 
@@ -26,7 +27,7 @@ def disjoint(first: Path, second: Path) -> bool:
 
 
 def relative_file(value: str) -> str:
-    # A portable POSIX spelling keeps manifests unambiguous on both interfaces.
+    """Accept only an unambiguous relative POSIX path for a manifest file."""
     if not isinstance(value, str) or not value or "\x00" in value or "\\" in value:
         raise AppError("Use a nonempty relative file path with forward slashes.")
     path = PurePosixPath(value)
@@ -38,6 +39,7 @@ def relative_file(value: str) -> str:
 
 
 def snapshot_id(value: str) -> str:
+    """Allow a single safe directory name as a snapshot identifier."""
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", value):
         raise AppError("Invalid snapshot ID. Use an ID printed by snapshots.")
     return value

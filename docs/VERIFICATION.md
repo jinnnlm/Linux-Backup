@@ -1,45 +1,48 @@
-# Finalization verification
+# Review verification
 
 November 30, 2026 · Asia/Manila
 
-## Earlier results reported by the user
-
-The user reported that the earlier Kali checkout passed 30 tests, completed the scripted demo, published a cron-triggered backup, and restored an approved file through the menu. Those results apply to the earlier checkout.
-
-## Checks run during finalization
+## Checks run for this review
 
 | Check | Result |
 | --- | --- |
-| `python -m unittest discover -s tests -v` on Windows | 8 passed. 31 tests requiring Linux or real rsync were skipped. |
-| `python3 -m unittest discover -s tests -v` on Ubuntu WSL2 with `CIT244_TEST_INSTALLED` set | 39 passed, zero skips. Ran as `jinll` (UID 1000) with Python 3.12.3 and real `/usr/bin/rsync`. |
-| Fresh local `pipx install` | pipx 1.8.0 installed Linux Backup 1.0.0 from a Linux-filesystem copy of this checkout. The test used a temporary pipx home and bin directory under `/var/tmp/cit244-pipx-1PjQH0`. |
-| Installed workflow from an unrelated directory | `--help`, `setup`, default menu, explicit-config menu, baseline, both verified backups, snapshots, audit report, restore and status passed. The restored text and mode `640` matched approval. |
-| Isolated launcher | The helper generated the `Linux Backup` entry in a temporary XDG data directory. The quoted `Exec` and absolute `TryExec` matched the installed executable path, which contained spaces. The suite checked that regeneration changed only the managed entry. |
-| `bash scripts/demo.sh` in WSL | Passed real full and incremental snapshots, four audit categories, skipped entries, restore with mode check, overwrite refusal, and low-space failure. The failed copy did not add a snapshot. |
-| Checkout commands with `--config demo/config.json` in a separate WSL invocation | Audit, snapshots, status, and the numbered menu all ran successfully after the demo exited. |
-| Unattended installed backup | Invoked separately with explicit absolute paths, cwd `/`, closed stdin, minimal environment, and redirected output. It published a verified snapshot and logged its ID. |
-| Local deliverable checks | Documentation links and anchors, console entry metadata, author names, and LF shell line endings passed. |
+| `python3 -m unittest discover -s tests -v` in Ubuntu WSL with `CIT244_TEST_INSTALLED` set | **40 passed, zero skips.** Ran as UID 1000 with Python 3.12.3 and real rsync 3.2.7. This includes the installed entry point, error and interruption handling, and rejection of a legacy attempt log that is not a regular file. |
+| Fresh isolated `pipx install` | pipx 1.8.0 built and installed Linux Backup 1.0.0 from the reviewed checkout in a fresh temporary home and bin directory. |
+| Installed walkthrough outside the checkout | Used an isolated home, the README's three `~/.../BackupPractice` paths, the default config location, and the exact `example.txt` contents. Verified two snapshots, the audit's older approved ID, recovered text and mode `640`, and the no-argument and explicit-config menus. |
+| `bash scripts/demo.sh` in WSL | Passed the full demo, including the expected overwrite and low-space errors. Evidence is at `/var/tmp/cit244-demo-py7iciba` in that WSL distribution. |
+| Demo with a symlinked temporary parent | Ran the demo in a disposable checkout with its fixture created through a symlink. The generated config used the canonical path, and the app still rejected a user-supplied path through that symlink. |
+| Windows and syntax | `python -m unittest discover -s tests -q` passed eight portable tests and skipped 32 Linux-only tests. Python `compileall` and `bash -n scripts/demo.sh` passed. |
+| Documentation and Git | Checked local links and anchors, the seven menu labels, and course, author, contact, license, and package metadata. `git diff --check` passed. A public read-only Git request confirmed remote `HEAD` points to `main` at `d837ba3`. |
 
-The Linux suite exercises actual file permissions and hard links and tests simulated rsync, disk-full, and interruption outcomes. `CIT244_TEST_INSTALLED` is optional for ordinary source-only runs. Without it, the installed-entry test is skipped. The [design traceability table](DESIGN.md#requirement-traceability) maps the requirements to implementation and verification.
+The Linux suite also verifies writer locking, real hard links, unavailable rsync, invalid config, unreadable source files, unsafe restore paths, occupied outputs, and interrupted backup and config writes. It injects a disk-full copy failure rather than filling the filesystem. The [design traceability table](DESIGN.md#requirement-traceability) links each requirement to its implementation and verification.
 
-The final WSL demo fixture is `/var/tmp/cit244-demo-byo09d_9`. It contains `NEXT-STEPS.txt`, `terminal-transcript.txt`, `reports/audit.txt`, snapshot manifests and attempt records, and `script-restored/nested/.lab/settings.conf`. The approved snapshot is `20261130T131712141962Z-0e93e57f`, and the latest verified snapshot is `20261130T131712315366Z-b2f37d78`. Run the demo in Kali to create a fresh config and evidence on that VM.
+## Historical evidence
 
-## Checks remaining for the final Kali submission
+The user previously reported 30 passing tests, a completed demo, a cron-triggered backup, and an approved-file menu restore in Kali. Those results apply to the prior revision.
 
-VMware reported zero running guests during finalization. The launcher file was generated and inspected, and the unattended invocation was checked directly. Opening the entry from Kali's desktop and proving a real scheduler-triggered run of the finalized version require the live VM and a user crontab. Follow the [Kali evidence and cron steps](DEMO.md).
+## Remaining Kali and GitHub checks
 
-From the fresh Kali copy, run:
+VMware reported zero running guests during this review. WSL verified launcher generation and command behavior. To check the actual desktop entry, run the following from the reviewed Kali checkout, then select **Linux Backup** in the applications menu.
 
 ```bash
-python3 -m unittest discover -s tests -v
-bash scripts/demo.sh
-python3 file_audit_backup.py --config demo/config.json menu
-pipx install .
-linux-backup --help
-linux-backup setup
+pipx install --force .
 python3 scripts/install_launcher.py
 ```
 
-Then open **Linux Backup** from the desktop menu. For scheduling, enable `cron`, add the temporary absolute-path test entry with `crontab -e`, collect the new snapshot ID and redirected output, and remove only `# CIT244-TEST`. [Cron verification commands](../README.md#schedule-backups-and-verify-cron)
+For the scheduler check, enable cron and generate a new demo on Kali. Paste its printed `# CIT244-TEST` line with `crontab -e`, then collect the log and snapshot list after the next minute boundary. Remove the test line after gathering the evidence. [Cron evidence steps](DEMO.md#prove-the-backup-was-scheduled)
 
-The workspace has no Git repository or verified remote. GitHub owner, repository name, and visibility are pending. A published fresh-clone installation remains to be checked after the team confirms the proposed MIT choice and pushes the project. [Publication steps](../README.md#maintainer-publication-steps)
+```bash
+sudo systemctl enable --now cron
+bash scripts/demo.sh
+crontab -e
+```
+
+The fresh pipx check used the reviewed local source. Once you commit and push it to `origin/main`, verify that revision from a fresh GitHub clone. Use an isolated pipx directory to keep the regular installation separate.
+
+```bash
+review_dir=$(mktemp -d)
+git clone https://github.com/jinnnlm/Linux-Backup.git "$review_dir/Linux-Backup"
+cd "$review_dir/Linux-Backup"
+PIPX_HOME="$review_dir/pipx" PIPX_BIN_DIR="$review_dir/bin" pipx install .
+"$review_dir/bin/linux-backup" --help
+```

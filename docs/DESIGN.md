@@ -2,7 +2,7 @@
 
 **Linux Backup — Linux File Integrity, Backup, and Recovery Utility**  
 Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque  
-CIT 244 / [SECTION] · [DATE] · jimlloyd.mondragon@wvsu.edu.ph
+CIT 244 / BSIT-4A · December 04, 2026 · jimlloyd.mondragon@wvsu.edu.ph
 
 ## Problem and objective
 
@@ -97,11 +97,11 @@ Status reads metadata and checks filesystem free space. It does not hash file co
 | Audit changes and save the approved-version recommendation | `audit --report`, `service.audit`, `compare_files` | Scanner categories, unreadable CLI audit, CLI report and newest-match tests, and demo. |
 | Reuse unchanged storage and verify before publication | `backup`, `service.run_rsync`, `Repository.lock` | Real rsync integration tests check hard links, mode and mtime, and staging. Threshold, interrupted copy, injected rsync failure and verification mismatch exercise failure paths. A physically full disk is simulated. |
 | List and recover one approved file safely | `snapshots`, `restore`, `service.restore`, `paths.open_directory` | Real restore tests, invalid paths, overwrite refusal, damaged data, older format support, and menu confirmation. |
-| Report current backup health | `status`, `service.status`, `Repository.latest_attempt` | Initial status runs without a content scan. Low-space test and demo show a failed attempt beside an older verified backup. |
+| Report current backup health | `status`, `service.status`, `Repository.latest_attempt` | Initial status runs without a content scan. Low-space checks distinguish a failed attempt from the last verified backup, and a malformed legacy log is rejected. |
 | Launch from the applications menu | `scripts/install_launcher.py` | Launcher generation and safe update tested. Opening the final entry in Kali's desktop requires a live VM. |
-| Schedule jobs and gather reproducible evidence | `scripts/demo.sh`, daily and test crontab instructions | Linux demo and independent unattended invocation checked. A scheduler-triggered run of the finalized version in Kali is a separate presentation check. |
-| Publish and install from a fresh clone | README maintainer workflow | Local pipx verified. GitHub owner, repository and visibility are unresolved. |
+| Schedule jobs and gather reproducible evidence | `scripts/demo.sh`, daily and test crontab instructions | Linux demo and installed noninteractive commands checked. A scheduler-triggered run of the reviewed version in Kali is a separate presentation check. |
+| Install a published revision | `pyproject.toml`, README maintainer workflow | Isolated pipx installation checks the reviewed checkout. Repeat from a fresh GitHub clone after pushing the revision. |
 
 ## Evaluation
 
-The supplied requirement DOCX sets the weights for design (20%), implemented and commented code (40%), standalone documentation (30%), and demonstration with error handling (10%). The suite checks the scanner, repository, real rsync copies, restoration, locking, and both terminal entry points. The repeatable demo records a deliberately failed backup. A separate user-cron run proves that the scheduler launches the command. [Demonstration guide](DEMO.md) · [Development verification](VERIFICATION.md)
+The supplied requirement DOCX sets the weights for design (20%), implemented and commented code (40%), standalone documentation (30%), and demonstration with error handling (10%). The suite checks the scanner, repository, real rsync copies, restoration, locking, and both terminal entry points. The repeatable demo records a deliberately failed backup. Follow the demo guide to verify a scheduler-triggered run on Kali. [Demonstration guide](DEMO.md) · [Development verification](VERIFICATION.md)

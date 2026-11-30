@@ -23,9 +23,8 @@ def main():
         raise AppError("Run in Linux with real rsync installed.")
     if os.geteuid() == 0:
         raise AppError("Run the demo as your logged-in Linux user without sudo.")
-    # Use Linux's persistent temporary area so a session restart need not break
-    # the project-root config that points to this fixture.
-    evidence = Path(tempfile.mkdtemp(prefix="cit244-demo-", dir="/var/tmp"))
+    # Resolve this new fixture because /var/tmp itself can be a symlink.
+    evidence = Path(tempfile.mkdtemp(prefix="cit244-demo-", dir="/var/tmp")).resolve()
     print(f"Demo evidence directory: {evidence}", flush=True)
     source = evidence / "source"
     (source / "nested/.lab").mkdir(parents=True)

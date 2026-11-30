@@ -18,6 +18,7 @@ class ScanResult:
 
 
 def digest_stream(stream) -> str:
+    """Hash an open binary stream in chunks so large files fit in memory."""
     digest = hashlib.sha256()
     for chunk in iter(lambda: stream.read(CHUNK_SIZE), b""):
         digest.update(chunk)
@@ -25,8 +26,11 @@ def digest_stream(stream) -> str:
 
 
 def signature(info):
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
-            info.st_ctime_ns, stat.S_IMODE(info.st_mode))
+    """Return identity and metadata useful for spotting changes during a read."""
+    return (
+        info.st_dev, info.st_ino, info.st_size,
+        info.st_mtime_ns, info.st_ctime_ns, stat.S_IMODE(info.st_mode),
+    )
 
 
 def scan(root: Path) -> ScanResult:
@@ -59,14 +63,19 @@ def scan(root: Path) -> ScanResult:
                                      | getattr(os, "O_NONBLOCK", 0))
                         with os.fdopen(fd, "rb") as stream:
                             before = os.fstat(stream.fileno())
+                            # Check both the opened inode and the pathname. A file
+                            # can be edited in place or replaced during the scan.
                             if not stat.S_ISREG(before.st_mode) or signature(info) != signature(before):
                                 raise AppError(f"File changed while scanning; keep source quiet and retry: {path}")
                             digest = digest_stream(stream)
                             after = os.fstat(stream.fileno())
                         if signature(before) != signature(after) or signature(after) != signature(path.lstat()):
                             raise AppError(f"File changed while scanning; keep source quiet and retry: {path}")
-                        files[name] = {"sha256": digest, "mode": stat.S_IMODE(before.st_mode) & 0o777,
-                                       "size": before.st_size}
+                        files[name] = {
+                            "sha256": digest,
+                            "mode": stat.S_IMODE(before.st_mode) & 0o777,
+                            "size": before.st_size,
+                        }
                     else:
                         # Never recurse into a symlink, even if it points to a directory.
                         kind = "symbolic link" if stat.S_ISLNK(info.st_mode) else "special file"

@@ -11,11 +11,16 @@ from .repository import Repository, require_linux
 
 
 def parser():
+    """Define the commands accepted by both entry points."""
     command = argparse.ArgumentParser(
         description="Linux Backup — Linux File Integrity, Backup, and Recovery Utility",
         epilog="Run without a subcommand to open the numbered menu.",
     )
-    command.add_argument("--config", help="JSON config before the subcommand. Default: $XDG_CONFIG_HOME/linux-backup/config.json or ~/.config/linux-backup/config.json")
+    command.add_argument(
+        "--config",
+        help="JSON config before the subcommand. Default: $XDG_CONFIG_HOME/linux-backup/config.json "
+             "or ~/.config/linux-backup/config.json",
+    )
     commands = command.add_subparsers(dest="command")
 
     def add(name, description):
@@ -39,6 +44,7 @@ def parser():
 
 def run_operation(config, command, *, replace=False, report=None,
                   snapshot_id=None, relative_file=None, output_dir=None):
+    """Dispatch and display an operation for either the menu or a command."""
     if command == "baseline":
         result = service.create_baseline(config, replace=replace)
         print(f"Trusted baseline saved: {len(result['files'])} regular files at {result['created_at']}")
@@ -78,6 +84,7 @@ MENU = {
 
 
 def run_menu(config):
+    """Prompt for choices and return to the menu after recoverable errors."""
     while True:
         print("\nLinux Backup")
         for number, (_, label) in MENU.items():
@@ -93,9 +100,11 @@ def run_menu(config):
                 return
             if command == "baseline":
                 replace = Repository(config).baseline_path.exists()
-                if replace and input("Replace the current approved baseline? Type yes: ").strip().lower() != "yes":
-                    print("Baseline replacement cancelled.")
-                    continue
+                if replace:
+                    answer = input("Replace the current approved baseline? Type yes: ")
+                    if answer.strip().lower() != "yes":
+                        print("Baseline replacement cancelled.")
+                        continue
                 run_operation(config, command, replace=replace)
             elif command == "restore":
                 run_operation(config, "snapshots")
@@ -121,6 +130,8 @@ def run_menu(config):
 
 
 def main(argv=None):
+    """Select the interface and translate operational errors to exit codes."""
+    # argparse handles help and reports syntax errors as exit 2 before config is read.
     args = vars(parser().parse_args(argv))
     try:
         require_linux()
@@ -130,6 +141,8 @@ def main(argv=None):
         if command == "setup":
             setup_config(path)
             return 0
+        # Only an implicit menu with terminal input offers setup. Cron commands
+        # must fail promptly when their config is missing.
         if command is None and sys.stdin.isatty() and not path.exists():
             print(f"Linux Backup needs a configuration. Expected file: {path}")
             if input("Run setup now? [y/N] ").strip().lower() not in ("y", "yes"):
@@ -146,6 +159,7 @@ def main(argv=None):
             run_operation(config, **args)
         return 0
     except RepositoryBusy as exc:
+        # RepositoryBusy is an AppError, so its retryable exit must come first.
         print(f"Error: {exc}", file=sys.stderr)
         return 3
     except (AppError, OSError) as exc:

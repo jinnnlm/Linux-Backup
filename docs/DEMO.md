@@ -1,7 +1,7 @@
 # Kali Linux demonstration
 
 Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque  
-CIT 244 / [SECTION] · [DATE]
+CIT 244 / BSIT-4A · December 04, 2026 · jimlloyd.mondragon@wvsu.edu.ph
 
 ## Presentation outline
 
@@ -24,7 +24,7 @@ app="${PIPX_BIN_DIR:-$HOME/.local/bin}/linux-backup"
 python3 scripts/install_launcher.py "$app"
 ```
 
-Create a small source directory in your home and run `"$app" setup`. Enter its existing source path, a separate repository, a separate restore directory, and the threshold defaults. If you have an existing default config, keep it and pass `--config` with a fresh setup path for a temporary configuration. [Full setup example](../README.md#set-up-and-launch)
+Create the practice directories and `example.txt` from the README, then run `"$app" setup`. Enter each directory path separately, pressing Enter after every answer. Accept the thresholds with Enter. If you are keeping your current config, pass `--config` with a fresh config path. [Full setup example](../README.md#one-time-setup)
 
 Use `cd "$HOME"` and run `"$app"` to show the numbered menu from outside the checkout. Select **Linux Backup** in Kali's applications menu to verify the desktop entry opens a terminal with the default configuration. Run the script below to create the repeatable two-snapshot scenario for the rest of the presentation.
 
@@ -40,7 +40,7 @@ python3 -m unittest discover -s tests -v
 bash scripts/demo.sh
 ```
 
-The demo creates a fresh `/var/tmp/cit244-demo-*` and writes `demo/config.json` at the project root. It uses `/var/tmp` so the evidence can survive session restarts. The script prints the absolute evidence path and snapshot IDs. Expect these events in order.
+The demo creates a fresh `cit244-demo-*` directory under `/var/tmp` and writes `demo/config.json` at the project root. It prints the canonical absolute evidence path, which may differ if `/var/tmp` is a symlink. Use the exact printed path for follow-up commands. Expect these events in order.
 
 1. `baseline` records four regular files. A symbolic link and a FIFO are reported as skipped. The unchanged `audit` prints `No changes`.
 2. The first `backup` publishes the approved snapshot. The script changes `nested/.lab/settings.conf` from `LAB_MODE=safe` to `LAB_MODE=risk` while preserving size and mtime, deletes `docs/recovery plan.txt`, adds `new notes.txt`, and changes `permissions.txt` from mode `640` to `600`.
@@ -49,7 +49,7 @@ The demo creates a fresh `/var/tmp/cit244-demo-*` and writes `demo/config.json` 
 5. `restore` exports the approved hidden config and the deleted plan into `script-restored`. The script checks approved bytes, mode `640` for the config, and independence from the snapshot inode. A repeated restore exits `1` with `Output already exists`.
 6. The script runs `backup` using `config.failure.local.json`, whose minimum free space exceeds the repository filesystem's capacity. Expect exit `1` and `Insufficient free space`. The snapshot list still contains the same two IDs. `status` shows the newer of those IDs as verified and the latest attempt as failed.
 
-The audit report, baseline, snapshot manifests, attempt records, transcript, copies, and `NEXT-STEPS.txt` remain in the printed evidence directory. Preserve them before temporary storage is cleaned or the VM is shut down. Each fresh demo leaves the older fixture available and updates the root `demo/config.json` to point to the new one.
+The script retains the audit report, baseline, snapshot manifests, attempt records, transcript, copies, and `NEXT-STEPS.txt` in the printed evidence directory. The operating system's temporary-file cleanup policy determines how long they remain there. Copy any evidence you need to a permanent folder. Each fresh run updates `demo/config.json` to point to the new fixture.
 
 ## Show the terminal menu
 
@@ -62,10 +62,10 @@ python3 file_audit_backup.py --config demo/config.json menu
 
 Type an invalid choice such as `9`, then `2`. Show that input recovers and the audit recommends the older approved ID for `nested/.lab/settings.conf`. Choose `5`, paste that ID, enter `nested/.lab/settings.conf`, and press Enter to use the menu's separate `menu-restored` folder. Review the snapshot, file, and destination. Type `yes` to confirm. Choose `6` to show status and `7` to exit.
 
-Set `EVIDENCE` to the exact path printed by the script, then inspect the actual export and source.
+Set `EVIDENCE` to the full path shown after `Demo evidence directory`, then inspect the export and source.
 
 ```bash
-EVIDENCE='/var/tmp/cit244-demo-REPLACE_WITH_PRINTED_SUFFIX'
+EVIDENCE='PASTE_THE_EXACT_PRINTED_EVIDENCE_PATH'
 cat "$EVIDENCE/NEXT-STEPS.txt"
 cat "$EVIDENCE/menu-restored/nested/.lab/settings.conf"
 stat -c '%a %n' "$EVIDENCE/menu-restored/nested/.lab/settings.conf"
