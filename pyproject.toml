@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linux-backup"
+dynamic = ["version"]
+description = "Linux File Integrity, Backup, and Recovery Utility"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+  {name = "Jim Lloyd Mondragon", email = "jimlloyd.mondragon@wvsu.edu.ph"},
+  {name = "Shiela Mae Nonescan"},
+  {name = "Allysseus Durban"},
+  {name = "Keana Rose Andoque"},
+]
+classifiers = ["Environment :: Console", "Operating System :: POSIX :: Linux"]
+dependencies = []
+
+[project.scripts]
+linux-backup = "integrity_backup.cli:main"
+
+[tool.setuptools]
+packages = ["integrity_backup"]
+
+[tool.setuptools.dynamic]
+version = {attr = "integrity_backup.__version__"}

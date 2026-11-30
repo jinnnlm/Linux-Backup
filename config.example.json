@@ -1,0 +1,7 @@
+{
+  "source_dir": "./demo-data/source",
+  "repository_dir": "./demo-data/repository",
+  "restore_dir": "./demo-data/recovered",
+  "minimum_free_mib": 100,
+  "overdue_hours": 26
+}

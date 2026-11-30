@@ -1,0 +1,107 @@
+# Design document
+
+**Linux Backup — Linux File Integrity, Backup, and Recovery Utility**  
+Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque  
+CIT 244 / [SECTION] · [DATE] · jimlloyd.mondragon@wvsu.edu.ph
+
+## Problem and objective
+
+A shared Linux workspace can lose approved work when a file is deleted, edited, or given different access permissions. The latest backup may contain the edited version. The utility records the version a user approves, finds the corresponding stored version after a change, and exports a verified copy. A student can use the same operation from a numbered menu, a terminal command, or a scheduled backup job.
+
+## Functional requirements
+
+| Operation | User-visible result |
+| --- | --- |
+| Baseline | Approve the current set of regular files and modes. Replacing approval requires `--replace` or explicit menu confirmation. |
+| Audit | Report counts and paths for additions, deletions, content changes, and mode changes. Identify the newest matching approved snapshot when available. Optionally save the report. |
+| Backup | Create a dated verified snapshot. Reuse eligible unchanged files from an earlier snapshot. Publish only after verification. |
+| Restore | Select a snapshot and path, verify the saved bytes and mode, and export independently to a separate folder with overwrite protection. |
+| Status | Check available space, baseline presence, the latest verified backup and its age, and the most recent recorded attempt. |
+
+The application covers one local Linux source and one local repository per configuration. The scanner includes nested regular files, hidden files, and names with spaces. It reports symbolic links and special files as skipped. Paths use slash-separated relative names. Backslashes and drive-like prefixes are rejected. Empty directories, special permission bits, directory metadata, ownership, ACLs, extended attributes, remote storage, and automatic retention are outside the recovery contract.
+
+## Components and data flow
+
+```mermaid
+flowchart TD
+  cron[User cron] --> cli[Argparse commands]
+  installed[Installed linux-backup] --> cli
+  source[Python source entry point] --> cli
+  desktop[Desktop terminal launcher] --> installed
+  cli --> menu[Numbered menu]
+  cli --> operations[Shared operations]
+  menu --> operations
+  cli --> setup[Setup and config validation]
+  operations --> scanner[Streaming scanner]
+  operations --> repository[Repository and metadata]
+  operations --> rsync[rsync]
+  rsync --> staging[Private staging data]
+  staging --> scanner
+  scanner --> verification[Compare source and staged records]
+  verification --> published[Publish verified snapshot]
+```
+
+`pyproject.toml` exposes `integrity_backup.cli:main` as `linux-backup`. `file_audit_backup.py` calls that same function. Argparse handles invocation and help. The menu collects options for the common operation dispatcher, which formats results using `presentation.py`. Prompts are confined to setup and menu operations. `config.py` validates directory and threshold settings. `service.py` implements repository operations using `scanner.py`, `repository.py`, `manifests.py`, and the path guards in `paths.py`. The launcher helper stores the absolute exposed pipx executable in a per-user desktop entry. `scripts/demo.sh` invokes the checked fixture workflow in `scripts/demo_workflow.py`.
+
+## Configuration and repository layout
+
+The config is a JSON object. The default path is `linux-backup/config.json` under `$XDG_CONFIG_HOME`, with `~/.config` as the fallback. Explicit `--config` wins. An implicit menu launched with a terminal and a missing config offers setup. Scheduled commands exit with instructions when config is missing. The setup wizard uses the same validation as loading JSON, saves canonical directory values, and publishes the complete JSON atomically after any needed replacement confirmation. A first-time setup cannot overwrite a config created concurrently.
+
+`source_dir` and `repository_dir` are required strings. `restore_dir` is the default for the menu and can be omitted in existing configs. Direct restore takes `--output-dir`. Directory values resolve relative to the config's directory, with home expansion and symlink checks. All three directories must be disjoint. The source must be readable and searchable. `minimum_free_mib` is nonnegative and defaults to 100. `overdue_hours` is positive and defaults to 26. Both must be finite numbers at most 1e12.
+
+```text
+repository/
+  repository.json                 # version and canonical source path
+  .lock                           # exclusive writer lock
+  baseline.json                   # approved source manifest
+  attempts/<timestamp>-<id>.json  # one atomic outcome record per run
+  snapshots/<snapshot-id>/
+    manifest.json                 # verified snapshot metadata
+    data/                         # regular file copies
+  .staging-<random>/              # unpublished work, outside snapshots/
+```
+
+Repository identity metadata uses version 1 and the canonical source path. The application refuses to adopt a populated repository with missing identity or to use one associated with a different source. Baseline and snapshot manifests written by this version use schema 2. Each includes `version`, `kind`, `source`, and `created_at` in UTC. `files` maps a relative path to `sha256` (64 lowercase hexadecimal characters), `mode` (ordinary permission bits as an integer), and `size` (nonnegative bytes). `skipped` records excluded paths and their type. A snapshot also includes an `id` matching its directory and `verified: true`. Dates are parsed into timezone-aware values for sorting. Version 1 manifests from the earlier project remain readable and can lack size, and the previous `attempts.jsonl` is read when no new attempt records exist.
+
+Each new backup attempt record has source, schema version, UTC time, outcome, and either a snapshot ID or an actionable error. JSON metadata is written to a temporary sibling, flushed, and renamed over the target. A failed attempt file write leaves previously recorded outcomes intact.
+
+## Approval and lookup
+
+The scanner checks file type without following links, streams SHA-256, and records ordinary access bits and size. It compares file identity and metadata before and after reading to catch common changes during a scan. Any read or traversal failure aborts the scan. A missing, invalid, or unreadable baseline prevents an audit from classifying files. Backup operations preserve baseline approval.
+
+Audit compares the live and baseline path sets. Bytes and permissions are compared independently, so a file can contribute to both change counts. For each changed or deleted file, it searches completed validated manifests by descending recorded creation time. The source, relative path, SHA-256, and ordinary permission bits must match. A new file has no baseline version. The latest verified snapshot is printed separately from the recovery recommendation for each file. An invalid completed manifest causes a metadata error instead of an incomplete search presented as a definitive result.
+
+## Backup, locking, and publication
+
+1. The command, menu, and cron invocation all take the same nonblocking Linux `flock`. Baseline creation and replacement also take it. A second writer receives exit 3 from the command line. It can retry after the holder finishes.
+2. Check the repository's available space against the configured floor and scan the source. Pass a NUL-delimited list of approved regular-file paths to rsync via stdin. An argument array accepts spaces without shell interpolation. rsync skips links, devices and other special files, preserves ordinary access modes and mtimes, and uses `--checksum` for content comparison. `--modify-window=-1` uses subsecond mtime when checking reuse on supported Linux filesystems.
+3. Copy into a new staging directory. Use `--link-dest` with the newest completed data directory when a prior snapshot is available. Old completed files can share inodes with new snapshots. The application avoids `--inplace`, mode changes, and writes to prior snapshots.
+4. Scan staging, compare paths, SHA-256, ordinary modes and size with the source manifest, and re-scan the source. Any mismatch, unexpected special file in staging, or read/copy error stops the run. If verified, save the manifest beside copied data and rename staging to `snapshots/<id>` on the same filesystem.
+5. Record the outcome. If rsync or verification fails, clean up this run's staging and publish no snapshot. If a verified rename succeeded but writing its attempt record fails, the command identifies the already published ID and returns an error for reporting. Status derives the latest verified backup from completed manifests independently of attempt history.
+
+Keep the source quiet while running backup. Pre- and post-copy scans detect many changes, but the filesystem remains live between observations. An actual disk-full error can occur after checking the floor and may also prevent recording an attempt. stderr and redirected cron output carry the error in that case. Config or lock failures before a writer starts are reported to stderr. A crash can leave unlisted staging. The operator can inspect it and remove abandoned staging after confirming no job is running. Retention is manual. Use physically separate storage for protection from source disk failure.
+
+## Restore and status
+
+Restore validates the snapshot ID, loads the completed manifest, and finds the selected relative file. It rejects traversal, symlink components, protected destinations, and an existing output. Linux directory descriptors with `O_NOFOLLOW` protect the source and destination walks. The recovered copy is written to a temporary file, checked against the manifest, given the recorded mode, and flushed. An atomic no-overwrite link publishes the independent output, and the temporary name is unlinked. The snapshot's inode is never used for the exported copy.
+
+Status reads metadata and checks filesystem free space. It does not hash file contents. The latest verified snapshot, overdue status, and latest attempt remain separate so a failed run can be visible beside an older recovery point. With no baseline, snapshot, or prior attempt, status shows that initial state. The common command exit codes and operator remedies are in [README.md](../README.md).
+
+## Requirement traceability
+
+| User requirement | Command or implementation | Verification |
+| --- | --- | --- |
+| Install and open the menu from any directory | `pyproject.toml`, `cli.main`, `menu` | Installed-entry regression and isolated pipx exercise. |
+| Configure independent paths and thresholds | `setup`, `config.default_config_path`, `validate_config`, `atomic_json` | `SetupTests`, `ConfigPathTests`, and `ConfigurationTests` cover XDG, explicit override, bad input, declined and interrupted setup. |
+| Approve or deliberately replace the reference | `baseline`, `service.create_baseline`, `scanner.scan` | `BaselineTests`, `ScannerTests`, menu replacement test, and demo. |
+| Audit changes and save the approved-version recommendation | `audit --report`, `service.audit`, `compare_files` | Scanner categories, unreadable CLI audit, CLI report and newest-match tests, and demo. |
+| Reuse unchanged storage and verify before publication | `backup`, `service.run_rsync`, `Repository.lock` | Real rsync integration tests check hard links, mode and mtime, and staging. Threshold, interrupted copy, injected rsync failure and verification mismatch exercise failure paths. A physically full disk is simulated. |
+| List and recover one approved file safely | `snapshots`, `restore`, `service.restore`, `paths.open_directory` | Real restore tests, invalid paths, overwrite refusal, damaged data, older format support, and menu confirmation. |
+| Report current backup health | `status`, `service.status`, `Repository.latest_attempt` | Initial status runs without a content scan. Low-space test and demo show a failed attempt beside an older verified backup. |
+| Launch from the applications menu | `scripts/install_launcher.py` | Launcher generation and safe update tested. Opening the final entry in Kali's desktop requires a live VM. |
+| Schedule jobs and gather reproducible evidence | `scripts/demo.sh`, daily and test crontab instructions | Linux demo and independent unattended invocation checked. A scheduler-triggered run of the finalized version in Kali is a separate presentation check. |
+| Publish and install from a fresh clone | README maintainer workflow | Local pipx verified. GitHub owner, repository and visibility are unresolved. |
+
+## Evaluation
+
+The supplied requirement DOCX sets the weights for design (20%), implemented and commented code (40%), standalone documentation (30%), and demonstration with error handling (10%). The suite checks the scanner, repository, real rsync copies, restoration, locking, and both terminal entry points. The repeatable demo records a deliberately failed backup. A separate user-cron run proves that the scheduler launches the command. [Demonstration guide](DEMO.md) · [Development verification](VERIFICATION.md)

@@ -1,0 +1,45 @@
+# Linux Final Project Proposal
+
+## 1. Student Information
+
+Student names: Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque  
+Course/Section: CIT 244 / [SECTION]  
+Date Submitted: [DATE]  
+Contact: jimlloyd.mondragon@wvsu.edu.ph
+
+## 2. Project Title
+
+Linux File Integrity, Backup, and Recovery Utility
+
+Application name: Linux Backup. Installed command: `linux-backup`.
+
+## 3. Problem Statement & Objective
+
+Shared Linux lab workspaces can change through accidental edits, deletions, or altered file permissions. A student needs a way to identify which saved copy still matches the version they approved. This project records a trusted baseline, identifies changes, and finds a completed backup containing the approved bytes and access permissions. Its objective is to provide verified recovery through a terminal menu and scriptable commands while automating incremental backups with user cron.
+
+## 4. Proposed Solution & Functionality
+
+The application monitors one configured directory and stores its approval manifest and verified snapshots in a separate local Linux repository. A Python scanner streams SHA-256 for regular files, including nested dotfiles, and records access modes and sizes. The audit reports changed files and finds the newest snapshot matching the approved contents and permissions. rsync copies into staging and reuses unchanged files through hard links. Python verifies the copy before publishing, and a numbered menu and scriptable commands use the same operations for auditing, backup, and recovery.
+
+Essential features:
+
+1. Create a trusted, explicitly replaceable baseline associated with the source directory.
+2. Audit added, deleted, content-modified, and permission-changed files and identify the newest snapshot matching approval.
+3. Create verified full/incremental snapshots with rsync and schedule them through a user crontab.
+4. Restore one selected regular file into an independent, checked export without overwriting source, snapshots, or an existing output.
+5. Display free space, last verified recovery point, overdue status, and the latest backup attempt, including failures.
+
+## 5. Technologies & Resources
+
+The utility uses Python 3.10+ and a Bash demo launcher. Standard-library modules include `argparse`, `hashlib`, `pathlib`, `json`, `subprocess`, `tempfile`, `fcntl`, and `unittest`. Linux tools include rsync and user cron. Students can run the application directly with `python3`, install the `linux-backup` command with pipx, or start the same menu from a per-user desktop launcher.
+
+Kali Linux in VMware is the target. Students run the app, tests, demo, and user cron jobs as their logged-in account. Package installation and enabling cron can require `sudo`. A Linux filesystem that supports hard links is needed for storage reuse. A same-disk repository demonstrates recovery from file mistakes. A separate storage device is needed for recovery from source disk failure. The operator manages retention.
+
+## 6. Project Deliverables (Self-Check)
+
+- [x] Design Document (20%): [DESIGN.md](DESIGN.md), with problem, requirements, architecture, interactions, and errors.
+- [x] Implemented Code/Scripts (40%): shared Python modules, command line, numbered menu, checked Linux demo, and focused comments.
+- [x] Professional Documentation (30%): standalone [README.md](../README.md) covering installation, setup, operation, scheduling, updates, and removal.
+- [x] Demonstration materials (10%): repeatable demo, a deliberate failure, and [presentation and evidence steps](DEMO.md). Capture the final installed version and scheduled backup on Kali for submission.
+
+Reference: `CIT 244 Final Project -Requirement.docx`, supplied with the workspace. The proposal and deliverables follow its four components and weights. Fill in the section and submission date before handing in the project.
