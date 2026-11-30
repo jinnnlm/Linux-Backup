@@ -1,9 +1,10 @@
 """Text shared by the terminal commands, menu, and audit reports."""
 import os
-import tempfile
+from pathlib import Path
+from uuid import uuid4
 
 from .errors import AppError
-from .paths import inside, no_symlinks, user_path
+from .paths import inside, no_symlinks, open_directory, user_path
 
 
 def skipped_text(items):
@@ -43,17 +44,21 @@ def status_text(result):
     attempt = result["attempt"]
     attempt_text = "Latest attempt: none logged"
     if attempt:
-        detail = attempt["snapshot_id"] or attempt["error"]
+        # A legacy failed attempt may omit the snapshot ID. The repository
+        # validates the field that belongs to the recorded outcome.
+        detail = attempt["snapshot_id"] if attempt["outcome"] == "success" else attempt["error"]
         attempt_text = f"Latest attempt: {attempt['outcome']} at {attempt['time']} — {detail}"
     space = "LOW SPACE" if result["low_space"] else "OK"
     health = "OVERDUE" if result["overdue"] else "Recent recovery point"
+    age = result["backup_age_hours"]
+    age_text = f", age {age:.1f} hours" if age is not None else ""
     return "\n".join([
         f"Monitored folder: {result['source_dir']}",
         f"Repository: {result['repository_dir']}",
         f"Baseline: {result['baseline_state']}",
         f"Free space: {result['free_mib']:.1f} MiB (minimum {result['minimum_free_mib']:g} MiB) — {space}",
         latest_backup_text(result["latest"]),
-        f"Backup health: {health} (limit {result['overdue_hours']:g} hours)",
+        f"Backup health: {health} (limit {result['overdue_hours']:g} hours{age_text})",
         attempt_text,
     ]) + "\n"
 
@@ -65,13 +70,32 @@ def save_report(config, filename, text):
     path = path.resolve()
     if inside(path, config.source_dir) or inside(path, config.repository_dir):
         raise AppError("Save reports outside the source and repository (for example reports/audit.txt).")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=".report-", dir=path.parent)
+    return publish_report(path, text)
+
+
+def publish_report(path, text):
+    """Publish a checked destination atomically, without replacing any file."""
+    if path.exists():
+        raise AppError(f"Report destination already exists: {path}. Choose a new file.")
+    fd = open_directory(Path(path.anchor), path.parent.parts[1:], create=True)
+    temporary = None
     try:
+        name = f".report-{uuid4().hex}"
+        descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        temporary = name
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)
-        os.replace(temporary, path)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Linking in the opened parent avoids both clobbering an existing name and
+        # following a symlink introduced after the initial destination checks.
+        os.link(temporary, path.name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+    except OSError as exc:
+        raise AppError(f"Could not publish report {path}: {exc}") from exc
     finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+        try:
+            if temporary is not None:
+                os.unlink(temporary, dir_fd=fd)
+        finally:
+            os.close(fd)
     return path

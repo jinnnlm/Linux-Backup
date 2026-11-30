@@ -1,48 +1,49 @@
-# Review verification
+# Backup Profile verification
 
-November 30, 2026 · Asia/Manila
+December 01, 2026 · Asia/Manila
 
-## Checks run for this review
+## Readable storage naming update
 
-| Check | Result |
+| Check | Observed result |
 | --- | --- |
-| `python3 -m unittest discover -s tests -v` in Ubuntu WSL with `CIT244_TEST_INSTALLED` set | **40 passed, zero skips.** Ran as UID 1000 with Python 3.12.3 and real rsync 3.2.7. This includes the installed entry point, error and interruption handling, and rejection of a legacy attempt log that is not a regular file. |
-| Fresh isolated `pipx install` | pipx 1.8.0 built and installed Linux Backup 1.0.0 from the reviewed checkout in a fresh temporary home and bin directory. |
-| Installed walkthrough outside the checkout | Used an isolated home, the README's three `~/.../BackupPractice` paths, the default config location, and the exact `example.txt` contents. Verified two snapshots, the audit's older approved ID, recovered text and mode `640`, and the no-argument and explicit-config menus. |
-| `bash scripts/demo.sh` in WSL | Passed the full demo, including the expected overwrite and low-space errors. Evidence is at `/var/tmp/cit244-demo-py7iciba` in that WSL distribution. |
-| Demo with a symlinked temporary parent | Ran the demo in a disposable checkout with its fixture created through a symlink. The generated config used the canonical path, and the app still rejected a user-supplied path through that symlink. |
-| Windows and syntax | `python -m unittest discover -s tests -q` passed eight portable tests and skipped 32 Linux-only tests. Python `compileall` and `bash -n scripts/demo.sh` passed. |
-| Documentation and Git | Checked local links and anchors, the seven menu labels, and course, author, contact, license, and package metadata. `git diff --check` passed. A public read-only Git request confirmed remote `HEAD` points to `main` at `d837ba3`. |
+| Ubuntu WSL `CIT244_TEST_INSTALLED=… python3 -m unittest discover -s tests -v` | **57 passed, zero skipped**, as UID 1000 with real rsync 3.2.7. Covered prefix bounds, punctuation, Unicode fallback, and collisions. An existing ID-only profile still recommended its real older snapshot, and its saved config, repository files, and restored file matched the fixture's original contents. Imported and custom settings continued to resolve to their existing paths. |
+| Isolated WSL `pipx install --force` and installed wizard check | Rebuilt 1.1.0 in the existing isolated pipx test environment. From outside the checkout, created a new profile for a distinct test source and checked that its saved paths and Details matched the suggestions and full ID. |
+| `bash scripts/demo.sh` and `bash scripts/profile_demo.sh` | Both passed in WSL, including the legacy config and custom destinations. Evidence at `/var/tmp/cit244-demo-p1rq52dw` and `/var/tmp/cit244-profiles-TD2Pfp`. |
+| Windows `python -m unittest discover -s tests -q` | Nine portable tests passed; 48 Linux-dependent tests skipped. Python syntax, Bash syntax of both demos, and `git diff --check` passed. |
 
-The Linux suite also verifies writer locking, real hard links, unavailable rsync, invalid config, unreadable source files, unsafe restore paths, occupied outputs, and interrupted backup and config writes. It injects a disk-full copy failure rather than filling the filesystem. The [design traceability table](DESIGN.md#requirement-traceability) links each requirement to its implementation and verification.
+For the installed acceptance check on Kali, use the [readable storage walkthrough](DEMO.md#check-suggested-storage-names) after reinstalling from the updated checkout. This update was verified on WSL; the Kali desktop and live cron checks below remain separate.
 
-## Historical evidence
+## Prior Backup Profile feature verification
 
-The user previously reported 30 passing tests, a completed demo, a cron-triggered backup, and an approved-file menu restore in Kali. Those results apply to the prior revision.
+| Check | Observed result |
+| --- | --- |
+| `CIT244_TEST_INSTALLED=… python3 -m unittest discover -s tests -v` in Ubuntu WSL | **54 passed, zero skipped.** Ran as UID 1000 with Python 3.12.3 and real rsync 3.2.7. Includes five profiles, stable selection, isolation, catalog contention and interrupted publication, legacy restoration, and mixed and interrupted reviews. |
+| Fresh isolated `pipx install` in WSL | Installed 1.1.0 in `/var/tmp/cit244-1-1-0-pipx-fOaI5F`, with a separate installation home and binary directory. The installed-entry regression ran in the full Linux suite. |
+| Installed command from outside the checkout | Verified wizard, selection and switching, metadata overview, fixed-ID backup with closed input and a scheduler-style environment, and publication of a combined report with one unavailable profile. This was a direct command invocation. |
+| `bash scripts/demo.sh` | All assertions passed. Legacy explicit config, verified snapshots, older approved copy, overwrite refusal and controlled low-space failure worked. |
+| `bash scripts/profile_demo.sh` | All assertions passed. Registered Default from an existing baseline and snapshot, added and switched profiles, restored independent contents, and saved a partial report containing both failure and success. |
+| Windows `python -m unittest discover -s tests -q` | Eight portable tests passed. The 46 Linux or rsync-dependent tests were skipped. |
+| Developer checks | Python `compileall`, Bash syntax of both demos, local documentation links and menu labels, and `git diff --check` passed. |
 
-## Remaining Kali and GitHub checks
+The suite injects disk-full copy failures. Both demos use a controlled free-space threshold for reproducible failure. Neither requires filling a disk. Tests also check that metadata-only status does not scan or run rsync, that selected audits scan only their chosen sources, and that review results keep distinct counts and approved snapshot IDs. See the [design traceability table](DESIGN.md#requirement-traceability).
 
-VMware reported zero running guests during this review. WSL verified launcher generation and command behavior. To check the actual desktop entry, run the following from the reviewed Kali checkout, then select **Linux Backup** in the applications menu.
+WSL evidence is at `/var/tmp/cit244-demo-u3c4gz6u` and `/var/tmp/cit244-profiles-oU3ClI`. The latter contains `combined-report.txt`, `overview.txt`, `failed-backup.txt`, and the restored copies. The operating system may clean up temporary evidence.
+
+## Earlier evidence
+
+Previous project runs verified earlier versions. The user's earlier Kali demo and scheduler results are historical and do not establish that 1.1.0 ran on a Kali desktop or through cron.
+
+## Verify on Kali
+
+Use the [Kali transfer steps](../README.md#development-and-vmware-source-transfer) if you are updating a separate copy. From the updated checkout on Kali, run:
 
 ```bash
 pipx install --force .
-python3 scripts/install_launcher.py
-```
-
-For the scheduler check, enable cron and generate a new demo on Kali. Paste its printed `# CIT244-TEST` line with `crontab -e`, then collect the log and snapshot list after the next minute boundary. Remove the test line after gathering the evidence. [Cron evidence steps](DEMO.md#prove-the-backup-was-scheduled)
-
-```bash
-sudo systemctl enable --now cron
+app="${PIPX_BIN_DIR:-$HOME/.local/bin}/linux-backup"
+CIT244_TEST_INSTALLED="$app" python3 -m unittest discover -s tests -v
 bash scripts/demo.sh
-crontab -e
+bash scripts/profile_demo.sh
+"$app"
 ```
 
-The fresh pipx check used the reviewed local source. Once you commit and push it to `origin/main`, verify that revision from a fresh GitHub clone. Use an isolated pipx directory to keep the regular installation separate.
-
-```bash
-review_dir=$(mktemp -d)
-git clone https://github.com/jinnnlm/Linux-Backup.git "$review_dir/Linux-Backup"
-cd "$review_dir/Linux-Backup"
-PIPX_HOME="$review_dir/pipx" PIPX_BIN_DIR="$review_dir/bin" pipx install .
-"$review_dir/bin/linux-backup" --help
-```
+For the desktop check, run `python3 scripts/install_launcher.py "$app"` and open **Linux Backup** from Kali's applications menu. For the actual scheduler check, run `sudo systemctl enable --now cron` and follow the [per-profile cron procedure](DEMO.md#prove-the-backup-was-scheduled). Capture the fixed profile ID, before and after snapshot lists, and log. Confirm that changing the interactive selection does not affect the job target, then remove only the test entry.

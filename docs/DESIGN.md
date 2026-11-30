@@ -12,13 +12,15 @@ A shared Linux workspace can lose approved work when a file is deleted, edited, 
 
 | Operation | User-visible result |
 | --- | --- |
+| Backup Profile selection | Register distinct existing directories, choose by display name, and switch or inspect details. CLI jobs use stable IDs. |
 | Baseline | Approve the current set of regular files and modes. Replacing approval requires `--replace` or explicit menu confirmation. |
 | Audit | Report counts and paths for additions, deletions, content changes, and mode changes. Identify the newest matching approved snapshot when available. Optionally save the report. |
 | Backup | Create a dated verified snapshot. Reuse eligible unchanged files from an earlier snapshot. Publish only after verification. |
 | Restore | Select a snapshot and path, verify the saved bytes and mode, and export independently to a separate folder with overwrite protection. |
 | Status | Check available space, baseline presence, the latest verified backup and its age, and the most recent recorded attempt. |
+| Combined reviews | Read health metadata for the catalog, or explicitly audit a subset or all. Keep errors and successful results separate. |
 
-The application covers one local Linux source and one local repository per configuration. The scanner includes nested regular files, hidden files, and names with spaces. It reports symbolic links and special files as skipped. Paths use slash-separated relative names. Backslashes and drive-like prefixes are rejected. Empty directories, special permission bits, directory metadata, ownership, ACLs, extended attributes, remote storage, and automatic retention are outside the recovery contract.
+Each Backup Profile covers one local Linux source and one local repository. Multiple independent profiles can protect different folders without moving the originals. The scanner includes nested regular files, hidden files, and names with spaces. It reports symbolic links and special files as skipped. Paths use slash-separated relative names. Backslashes and drive-like prefixes are rejected. Empty directories, special permission bits, directory metadata, ownership, ACLs, extended attributes, remote storage, and automatic retention are outside the recovery contract.
 
 ## Components and data flow
 
@@ -28,7 +30,11 @@ flowchart TD
   installed[Installed linux-backup] --> cli
   source[Python source entry point] --> cli
   desktop[Desktop terminal launcher] --> installed
-  cli --> menu[Numbered menu]
+  cli --> selector[Backup Profile selector and catalog]
+  selector --> menu[One profile action menu]
+  selector --> reviews[Explicit combined reviews]
+  cli --> reviews
+  reviews --> operations
   cli --> operations[Shared operations]
   menu --> operations
   cli --> setup[Setup and config validation]
@@ -41,11 +47,17 @@ flowchart TD
   verification --> published[Publish verified snapshot]
 ```
 
-`pyproject.toml` exposes `integrity_backup.cli:main` as `linux-backup`. `file_audit_backup.py` calls that same function. Argparse handles invocation and help. The menu collects options for the common operation dispatcher, which formats results using `presentation.py`. Prompts are confined to setup and menu operations. `config.py` validates directory and threshold settings. `service.py` implements repository operations using `scanner.py`, `repository.py`, `manifests.py`, and the path guards in `paths.py`. The launcher helper stores the absolute exposed pipx executable in a per-user desktop entry. `scripts/demo.sh` invokes the checked fixture workflow in `scripts/demo_workflow.py`.
+`pyproject.toml` exposes `integrity_backup.cli:main` as `linux-backup`. `file_audit_backup.py` calls the same function. Argparse handles validation and rejects incompatible flags before loading data. `profile_menu.py` handles the selector and wizard. `profiles.py` owns the catalog. `reviews.py` calls the same `service.py` operations as the single-profile menu and CLI. `presentation.py` formats results and atomically publishes reports. `config.py` validates paths and thresholds. The service uses `scanner.py`, `repository.py`, `manifests.py`, and `paths.py`. The desktop launcher still starts `linux-backup` in a terminal. The legacy and profile demos use separate fixtures.
 
 ## Configuration and repository layout
 
-The config is a JSON object. The default path is `linux-backup/config.json` under `$XDG_CONFIG_HOME`, with `~/.config` as the fallback. Explicit `--config` wins. An implicit menu launched with a terminal and a missing config offers setup. Scheduled commands exit with instructions when config is missing. The setup wizard uses the same validation as loading JSON, saves canonical directory values, and publishes the complete JSON atomically after any needed replacement confirmation. A first-time setup cannot overwrite a config created concurrently.
+The app directory is `linux-backup/` under `$XDG_CONFIG_HOME`, with `~/.config` as the fallback. It contains the legacy `config.json`, version 1 `profiles.json`, and `profiles/<id>.json`. The selector takes a list snapshot before mapping numbers to stable IDs. It registers a valid legacy config once as `Default` (`default`), unless the source is registered. It resolves relative directories from the original config before copying, preserving all repository data. Explicit `--config` commands and targetless non-menu commands use the legacy file rules. No scheduled command relies on a menu choice.
+
+The catalog records each ID, name, and canonical path anchors. Per-profile JSON uses the standard config fields. Reads verify the loaded paths agree with those anchors. Registration rejects duplicate names and sources and checks all directory roles for overlap, including application metadata paths. Symlink checks precede resolution. The repository identity guard rejects unowned nonempty repositories. The wizard reviews the expanded paths and requires confirmation before any settings write.
+
+The Add Backup Profile wizard suggests `~/Backups/LinuxBackup/<readable-name>-<stable-id>` and `~/Recovered/LinuxBackup/<readable-name>-<stable-id>`. `profiles.storage_prefix` normalizes the validated name with NFKD, removes combining marks, replaces runs outside ASCII letters and digits with hyphens, and trims the result to at most 48 characters. An empty prefix becomes `Profile`. The wizard appends the full generated ID so equal prefixes still produce distinct paths. This calculation runs only at creation. Add saves the confirmed absolute paths and later operations use those paths, including ID-only directories and imported or customized settings.
+
+Registration takes the nonblocking `.profiles.lock`, rechecks against the current catalog, writes the complete settings to a new filename, then publishes the catalog by atomic replacement. A failure between the two writes can leave an unlisted settings file. The earlier catalog remains valid. Exact orphaned legacy settings can be reused on retry. Malformed catalog data is reported instead of reset.
 
 `source_dir` and `repository_dir` are required strings. `restore_dir` is the default for the menu and can be omitted in existing configs. Direct restore takes `--output-dir`. Directory values resolve relative to the config's directory, with home expansion and symlink checks. All three directories must be disjoint. The source must be readable and searchable. `minimum_free_mib` is nonnegative and defaults to 100. `overdue_hours` is positive and defaults to 26. Both must be finite numbers at most 1e12.
 
@@ -87,19 +99,29 @@ Restore validates the snapshot ID, loads the completed manifest, and finds the s
 
 Status reads metadata and checks filesystem free space. It does not hash file contents. The latest verified snapshot, overdue status, and latest attempt remain separate so a failed run can be visible beside an older recovery point. With no baseline, snapshot, or prior attempt, status shows that initial state. The common command exit codes and operator remedies are in [README.md](../README.md).
 
+## Combined reviews
+
+The status overview resolves each entry without recursively scanning the source. It checks source availability separately and reuses repository status to show historical data when readable. An error for one entry does not stop the rest. Status supplies no change counts.
+
+The audit resolves the entire requested selection to ordered, deduplicated stable IDs before work. It snapshots catalog entries and calls the normal audit sequentially. Each result records start and finish times and its own unique-path and category counts. A failed check has no counts. Ctrl+C identifies the incomplete profiles and stops the remaining scans. Exit `1` takes precedence over retryable exit `3`; findings are successful evaluations. A combined report preflights all registered destinations before scans. After evaluation it briefly holds the catalog lock to recheck the destination against the latest entries and publishes a new file atomically. Existing files and symlinks are refused. A missing source can be reported if its paths are known. A corrupt config can make report preflight fail. No catalog lock is held while a file audit runs.
+
 ## Requirement traceability
 
 | User requirement | Command or implementation | Verification |
 | --- | --- | --- |
 | Install and open the menu from any directory | `pyproject.toml`, `cli.main`, `menu` | Installed-entry regression and isolated pipx exercise. |
+| Add, inspect and switch Backup Profiles | `profiles add`, `profile_menu.selector`, `ProfileRegistry` | Five-source registry test, duplicate and overlap checks, switch and details, failed publication and writer contention tests. |
+| Suggest readable storage and retain existing paths | `profiles.storage_prefix`, `profile_menu.add_profile`, `ProfileRegistry.load` | Prefix bounds and punctuation, Unicode fallback, distinct IDs after prefix collisions, and live audit against an existing ID-only snapshot. |
+| Keep legacy and scheduled targets stable | `ProfileRegistry.register_legacy`, `--profile`, `--config` | Real-rsync legacy and fixed-target regressions, relative paths, and explicit config operation with a corrupt catalog. |
 | Configure independent paths and thresholds | `setup`, `config.default_config_path`, `validate_config`, `atomic_json` | `SetupTests`, `ConfigPathTests`, and `ConfigurationTests` cover XDG, explicit override, bad input, declined and interrupted setup. |
 | Approve or deliberately replace the reference | `baseline`, `service.create_baseline`, `scanner.scan` | `BaselineTests`, `ScannerTests`, menu replacement test, and demo. |
 | Audit changes and save the approved-version recommendation | `audit --report`, `service.audit`, `compare_files` | Scanner categories, unreadable CLI audit, CLI report and newest-match tests, and demo. |
 | Reuse unchanged storage and verify before publication | `backup`, `service.run_rsync`, `Repository.lock` | Real rsync integration tests check hard links, mode and mtime, and staging. Threshold, interrupted copy, injected rsync failure and verification mismatch exercise failure paths. A physically full disk is simulated. |
 | List and recover one approved file safely | `snapshots`, `restore`, `service.restore`, `paths.open_directory` | Real restore tests, invalid paths, overwrite refusal, damaged data, older format support, and menu confirmation. |
 | Report current backup health | `status`, `service.status`, `Repository.latest_attempt` | Initial status runs without a content scan. Low-space checks distinguish a failed attempt from the last verified backup, and a malformed legacy log is rejected. |
+| Review multiple Backup Profiles | `profiles status`, `profiles audit`, `reviews.py` | Five-row read-only overview, subset and all audits, partial outcomes, interruption, safe report publication, and real-rsync isolated recovery. |
 | Launch from the applications menu | `scripts/install_launcher.py` | Launcher generation and safe update tested. Opening the final entry in Kali's desktop requires a live VM. |
-| Schedule jobs and gather reproducible evidence | `scripts/demo.sh`, daily and test crontab instructions | Linux demo and installed noninteractive commands checked. A scheduler-triggered run of the reviewed version in Kali is a separate presentation check. |
+| Schedule jobs and gather reproducible evidence | `scripts/demo.sh`, `scripts/profile_demo.sh`, per-profile crontab instructions | Both Linux demos and noninteractive commands checked. A scheduler-triggered run in Kali is a separate presentation check. |
 | Install a published revision | `pyproject.toml`, README maintainer workflow | Isolated pipx installation checks the reviewed checkout. Repeat from a fresh GitHub clone after pushing the revision. |
 
 ## Evaluation

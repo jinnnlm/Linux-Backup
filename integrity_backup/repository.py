@@ -5,7 +5,7 @@ import os
 import sys
 import uuid
 
-from .errors import AppError, RepositoryBusy
+from .errors import AppError, BaselineMissing, RepositoryBusy
 from .manifests import VERSION, atomic_json, parse_time, read_json, utc_now, validate
 from .paths import no_symlinks, plain_file, snapshot_id
 
@@ -64,7 +64,7 @@ class Repository:
         self.check_identity()
         no_symlinks(self.baseline_path)
         if not self.baseline_path.exists():
-            raise AppError("No trusted baseline. Run baseline or choose Create Baseline in the menu.")
+            raise BaselineMissing("No trusted baseline. Run baseline or choose Create Baseline in the menu.")
         return validate(read_json(self.baseline_path), "baseline", self.config.source_dir)
 
     def snapshots(self):
@@ -116,6 +116,8 @@ class Repository:
         attempts = self.root / "attempts"
         no_symlinks(attempts)
         if attempts.exists():
+            if not attempts.is_dir():
+                raise AppError(f"Expected an attempt metadata directory: {attempts}")
             # Ignore temporary metadata files while a new attempt is being written.
             latest = max((p for p in attempts.glob("*.json") if not p.name.startswith(".")), default=None)
             if latest is not None:

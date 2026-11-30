@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import uuid
 
-from .errors import AppError
+from .errors import AppError, BaselineMissing
 from .manifests import atomic_json, manifest, parse_time
 from .paths import disjoint, no_symlinks, open_directory, relative_file, user_path
 from .repository import Repository, require_linux
@@ -254,24 +254,32 @@ def status(config):
     snapshots = repo.snapshots()
     latest = snapshots[0] if snapshots else None
     available = free_space(repo.root)
+    baseline_error = None
     try:
         base = repo.baseline()
         baseline_state = f"Trusted baseline ready (approved at {base['created_at']})"
-    except AppError as exc:
-        baseline_state = str(exc)
+    except BaselineMissing as exc:
+        baseline_state = f"Baseline missing. {exc}"
+    except (AppError, OSError) as exc:
+        baseline_state = f"Unavailable: {exc}"
+        baseline_error = str(exc)
     overdue = True
+    age = None
     if latest:
         elapsed = datetime.now(timezone.utc) - parse_time(latest["created_at"])
-        overdue = elapsed.total_seconds() / 3600 > config.overdue_hours
+        age = elapsed.total_seconds() / 3600
+        overdue = age > config.overdue_hours
     free_mib = available / MIB
     return {
         "source_dir": str(config.source_dir),
         "repository_dir": str(config.repository_dir),
         "baseline_state": baseline_state,
+        "baseline_error": baseline_error,
         "free_mib": free_mib,
         "minimum_free_mib": config.minimum_free_mib,
         "low_space": free_mib < config.minimum_free_mib,
         "latest": latest,
+        "backup_age_hours": age,
         "overdue": overdue,
         "overdue_hours": config.overdue_hours,
         "attempt": repo.latest_attempt(),

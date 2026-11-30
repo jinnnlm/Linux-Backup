@@ -19,7 +19,7 @@ Shared Linux lab workspaces can change through accidental edits, deletions, or a
 
 ## 4. Proposed Solution & Functionality
 
-The application monitors one configured directory and stores its approval manifest and verified snapshots in a separate local Linux repository. A Python scanner streams SHA-256 for regular files, including nested dotfiles, and records access modes and sizes. The audit reports changed files and finds the newest snapshot matching the approved contents and permissions. rsync copies into staging and reuses unchanged files through hard links. Python verifies the copy before publishing, and a numbered menu and scriptable commands use the same operations for auditing, backup, and recovery.
+The application organizes existing working directories as independent Backup Profiles. Each profile has a separate local repository with approval and verified snapshots. A Python scanner streams SHA-256 and records access modes and sizes. The audit reports changed files and finds the newest snapshot matching the approved contents and permissions. rsync copies into staging and reuses unchanged files through hard links. Python verifies the copy before publishing. The menu and commands share the same operations and support metadata-only status and explicitly selected audits across profiles.
 
 Essential features:
 
@@ -27,7 +27,7 @@ Essential features:
 2. Audit added, deleted, content-modified, and permission-changed files and identify the newest snapshot matching approval.
 3. Create verified full/incremental snapshots with rsync and schedule them through a user crontab.
 4. Restore one selected regular file into an independent, checked export without overwriting source, snapshots, or an existing output.
-5. Display free space, last verified recovery point, overdue status, and the latest backup attempt, including failures.
+5. Display free space, last verified recovery point, overdue status, and latest attempt for one or all Backup Profiles without hashing source files.
 
 ## 5. Technologies & Resources
 
@@ -40,6 +40,6 @@ Kali Linux in VMware is the target. Students run the app, tests, demo, and user 
 - [x] Design Document (20%): [DESIGN.md](DESIGN.md), with problem, requirements, architecture, interactions, and errors.
 - [x] Implemented Code/Scripts (40%): shared Python modules, command line, numbered menu, checked Linux demo, and focused comments.
 - [x] Professional Documentation (30%): standalone [README.md](../README.md) covering installation, setup, operation, scheduling, updates, and removal.
-- [x] Demonstration materials (10%): repeatable demo, a deliberate failure, and [presentation and evidence steps](DEMO.md). Capture the final installed version and scheduled backup on Kali for submission.
+- [x] Demonstration materials (10%): legacy and Backup Profile demos, a deliberate backup failure, a partial audit with a safe report, and [presentation and evidence steps](DEMO.md). Capture the installed version and scheduled backup on Kali for submission.
 
 The project is MIT-licensed and hosted at [jinnnlm/Linux-Backup](https://github.com/jinnnlm/Linux-Backup). The supplied `CIT 244 Final Project -Requirement.docx` defines the four deliverables and their weights. [MIT License](../LICENSE) · [GitHub Issues](https://github.com/jinnnlm/Linux-Backup/issues)

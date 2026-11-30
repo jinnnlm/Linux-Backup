@@ -33,7 +33,7 @@ def default_config_path() -> Path:
     return Path.home() / ".config/linux-backup/config.json"
 
 
-def load_config(filename: str | Path) -> Config:
+def load_config(filename: str | Path, *, check_source=True) -> Config:
     """Read JSON from a regular file and report how to create a missing config."""
     path = user_path(filename).absolute()
     try:
@@ -47,10 +47,10 @@ def load_config(filename: str | Path) -> Config:
                        f"linux-backup --config {shlex.quote(str(path))} setup.") from exc
     except (OSError, ValueError) as exc:
         raise AppError(f"Cannot read configuration {path}: {exc}") from exc
-    return validate_config(raw, path)
+    return validate_config(raw, path, check_source=check_source)
 
 
-def validate_config(raw, path: Path) -> Config:
+def validate_config(raw, path: Path, *, check_source=True) -> Config:
     """Validate parsed or interactive values relative to the config file."""
     if not isinstance(raw, dict):
         raise AppError("Configuration must be a JSON object.")
@@ -87,10 +87,8 @@ def validate_config(raw, path: Path) -> Config:
     source = directory("source_dir")
     repository = directory("repository_dir")
     restore = directory("restore_dir", required=False)
-    if not source.is_dir():
-        raise AppError(f"Source directory is missing; create it first: {source}")
-    if not os.access(source, os.R_OK | os.X_OK):
-        raise AppError(f"Cannot read or search the source directory: {source}. Check directory permissions.")
+    if check_source:
+        require_source(source)
     if not disjoint(source, repository):
         raise AppError("source_dir and repository_dir must be outside and disjoint from each other.")
     if restore and (not disjoint(restore, source) or not disjoint(restore, repository)):
@@ -102,6 +100,14 @@ def validate_config(raw, path: Path) -> Config:
         minimum_free_mib=number("minimum_free_mib", DEFAULT_MINIMUM_FREE_MIB),
         overdue_hours=number("overdue_hours", DEFAULT_OVERDUE_HOURS, positive=True),
     )
+
+
+def require_source(source: Path):
+    """Check availability without walking or hashing the source."""
+    if not source.is_dir():
+        raise AppError(f"Source directory is missing or unavailable: {source}")
+    if not os.access(source, os.R_OK | os.X_OK):
+        raise AppError(f"Cannot read or search the source directory: {source}. Check directory permissions.")
 
 
 def setup_config(path: Path) -> Config | None:

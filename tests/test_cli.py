@@ -126,8 +126,10 @@ class SetupTests(TemporarySource):
         self.assertEqual(self.invoke("setup", inputs=self.values()).returncode, 0)
         raw = json.loads(self.settings.read_text())
         self.assertEqual((raw["minimum_free_mib"], raw["overdue_hours"]), (100, 26))
-        result = self.invoke(inputs="6\n7\n")
+        result = self.invoke(inputs="1\n6\n7\n")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Select Backup Profile", result.stdout)
+        self.assertIn("Default [default]", result.stdout)
         self.assertIn(f"Monitored folder: {self.source}", result.stdout)
         other = self.root / "other source"
         other.mkdir()
@@ -167,20 +169,20 @@ class SetupTests(TemporarySource):
         self.assertEqual(self.settings.read_bytes(), before)
         self.assertEqual(list(self.settings.parent.iterdir()), [self.settings])
 
-    def test_missing_config_prompts_only_on_interactive_implicit_menu(self):
+    def test_missing_config_does_not_prompt_unattended_backup_but_menu_offers_profile(self):
         result = self.invoke("backup", inputs="yes\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("linux-backup --config", result.stderr)
         self.assertNotIn("Run setup now", result.stdout)
         self.assertFalse(self.settings.exists())
-        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.profile)}), \
-                patch("sys.stdin.isatty", return_value=True), \
-                patch("builtins.input", side_effect=["yes", *self.values().splitlines(), "7"]) as prompts, \
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.profile), "HOME": str(self.root)}), \
+                patch("builtins.input", side_effect=["a", "My notes", str(self.source), "", "yes", "q"]) as prompts, \
                 redirect_stdout(io.StringIO()) as out:
             self.assertEqual(main([]), 0)
-        self.assertIn("Run setup now", prompts.call_args_list[0].args[0])
+        self.assertIn("profile number or action", prompts.call_args_list[0].args[0])
+        self.assertIn("Saved Backup Profile: My notes", out.getvalue())
         self.assertIn("Menu closed", out.getvalue())
-        self.assertTrue(self.settings.is_file())
+        self.assertFalse(self.settings.exists())
 
     def test_cli_missing_rsync_logs_failure_without_snapshot(self):
         self.write("notes.txt")
@@ -197,9 +199,10 @@ class SetupTests(TemporarySource):
         executable = (os.environ["CIT244_TEST_INSTALLED"],)
         self.assertEqual(self.invoke("--help", executable=executable).returncode, 0)
         self.assertEqual(self.invoke("setup", inputs=self.values(), executable=executable).returncode, 0)
-        result = self.invoke(inputs="6\n7\n", executable=executable)
+        result = self.invoke(inputs="1\n6\n7\n", executable=executable)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Linux Backup", result.stdout)
+        self.assertIn("Select Backup Profile", result.stdout)
         self.assertIn(f"Monitored folder: {self.source}", result.stdout)
 
 
