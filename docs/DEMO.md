@@ -24,7 +24,7 @@ app="${PIPX_BIN_DIR:-$HOME/.local/bin}/linux-backup"
 python3 scripts/install_launcher.py "$app"
 ```
 
-Run `"$app"` and choose **A — Add Backup Profile**. Enter a display name and an existing source. Press Enter for suggested storage and thresholds. For example, a new `Durban` profile with illustrative ID `5c37737bd4a7` suggests `~/Backups/LinuxBackup/Durban-5c37737bd4a7` and `~/Recovered/LinuxBackup/Durban-5c37737bd4a7`. Review the paths and type `yes` to save. Existing ID-only, imported, and custom paths remain the paths recorded for those profiles. [Full setup example](../README.md#one-time-setup)
+Run `"$app"` and choose **A — Add Backup Profile**. Enter a display name and an existing source. Linux Backup automatically generates a stable profile ID. A profile you name `Thesis Draft` gets suggestions such as `~/Backups/LinuxBackup/Thesis-Draft-PROFILE_ID` and `~/Recovered/LinuxBackup/Thesis-Draft-PROFILE_ID`, where `PROFILE_ID` stands for the generated ID. Press Enter for suggested storage and thresholds, review the paths, and type `yes` to save. Existing ID-only, imported, and custom paths remain the paths recorded for those profiles. [Full setup example](../README.md#one-time-setup)
 
 Use `cd "$HOME"` and run `"$app"` to show the selector from outside the checkout. Select **Linux Backup** in Kali's applications menu to verify the desktop entry opens the same selector. Return to the checkout for the demos.
 
@@ -40,7 +40,7 @@ printf '%s\n' "$naming_check/source"
 XDG_CONFIG_HOME="$naming_check/settings" "$app"
 ```
 
-Choose **A**, enter `Durban Notes` and the printed source path, accept the suggestions, and type `yes`. Select the new profile and choose **8**. Both saved paths should end in `Durban-Notes-` followed by the exact ID in the heading. Exit with **7**. To check a pre-existing profile in its usual catalog, run `"$app" --profile OLD_ID menu` with its real ID and choose **8**. Compare the source, repository, and restore paths to that profile's settings from before the update.
+Choose **A**, enter `Lab Notes` and the printed source path, accept the suggestions, and type `yes`. Select the new profile and choose **8**. Both saved paths should end in `Lab-Notes-` followed by the exact ID in the heading. Exit with **7**. To check a pre-existing profile in its usual catalog, run `"$app" --profile OLD_ID menu` with its real ID and choose **8**. Compare the source, repository, and restore paths to that profile's settings from before the update.
 
 ## Backup Profile demonstration
 
@@ -68,6 +68,111 @@ linux-backup
 4. To repeat the controlled failure, run `linux-backup --config "$PROFILE_EVIDENCE/controlled-failure.json" backup`, expect exit `1`, then use `linux-backup --profile THESIS_ID status` to show the previous snapshot remains available. Replace `THESIS_ID` with the printed stable ID.
 
 The automated suite registers five independent folders and checks status for all five. The three fixture entries keep the on-screen demonstration easy to read.
+
+## Manage Profile acceptance
+
+Use a new terminal and an installed command built from the updated checkout. The following commands use disposable directories on Kali's Linux filesystem and a private catalog. The fixture supplies the display names `Research` and `Notes` to the wizard and reads the IDs that Linux Backup generates.
+
+```bash
+app="${PIPX_BIN_DIR:-$HOME/.local/bin}/linux-backup"
+fixture=$(mktemp -d /var/tmp/cit244-manage-demo.XXXXXX)
+export XDG_CONFIG_HOME="$fixture/settings"
+mkdir "$fixture/research-src" "$fixture/notes-src" "$fixture/new storage"
+printf 'approved original\n' > "$fixture/research-src/approved.txt"
+printf 'unchanged file\n' > "$fixture/research-src/fixed.txt"
+printf 'independent notes\n' > "$fixture/notes-src/notes.txt"
+chmod 640 "$fixture/research-src/approved.txt"
+
+add_fixture_profile() {
+  printf '%s\n' "$1" "$fixture/$2-src" c "$fixture/$2-repo" \
+    "$fixture/$2-restored" 0 26 yes | "$app" profiles add
+}
+add_fixture_profile Research research
+add_fixture_profile Notes notes
+RESEARCH_ID=$("$app" profiles | awk '$1 == "Research" { print substr($2, 2, length($2)-2) }')
+NOTES_ID=$("$app" profiles | awk '$1 == "Notes" { print substr($2, 2, length($2)-2) }')
+printf 'Research %s\nNotes %s\n' "$RESEARCH_ID" "$NOTES_ID"
+
+"$app" --profile "$RESEARCH_ID" baseline
+"$app" --profile "$NOTES_ID" baseline
+"$app" --profile "$NOTES_ID" backup
+"$app" --profile "$NOTES_ID" snapshots > "$fixture/notes.before"
+"$app" --profile "$RESEARCH_ID" backup
+FIRST=$("$app" --profile "$RESEARCH_ID" snapshots | awk '$NF == "verified" { print $1; exit }')
+printf 'edited live copy\n' > "$fixture/research-src/approved.txt"
+"$app" --profile "$RESEARCH_ID" backup
+"$app" profiles rename "$RESEARCH_ID" "Research Archive"
+"$app" --profile "$RESEARCH_ID" snapshots > "$fixture/research.before"
+cp "$fixture/research-repo/baseline.json" "$fixture/approved-baseline.json"
+stat -c '%d:%i %a' "$fixture/research-repo"/snapshots/*/data/fixed.txt > "$fixture/links.before"
+
+new_repo="$fixture/new storage/Research-Archive-$RESEARCH_ID"
+"$app" profiles move-storage "$RESEARCH_ID" --backup-dir "$new_repo" --dry-run
+test -d "$fixture/research-repo" && test ! -e "$new_repo"
+"$app" profiles move-storage "$RESEARCH_ID" --backup-dir "$new_repo" --yes
+test ! -e "$fixture/research-repo"
+"$app" --profile "$RESEARCH_ID" snapshots | tee "$fixture/research.after"
+diff -u "$fixture/research.before" "$fixture/research.after"
+cmp "$fixture/approved-baseline.json" "$new_repo/baseline.json"
+stat -c '%d:%i %a' "$new_repo"/snapshots/*/data/fixed.txt > "$fixture/links.after"
+diff -u "$fixture/links.before" "$fixture/links.after"
+"$app" --profile "$RESEARCH_ID" audit
+"$app" --profile "$RESEARCH_ID" restore "$FIRST" approved.txt --output-dir "$fixture/research-restored"
+cat "$fixture/research-restored/approved.txt"
+stat -c '%a' "$fixture/research-restored/approved.txt"
+"$app" --profile "$NOTES_ID" snapshots > "$fixture/notes.after"
+diff -u "$fixture/notes.before" "$fixture/notes.after"
+test -d "$fixture/notes-repo"
+
+mkdir "$fixture/occupied"
+move_exit=0
+"$app" profiles move-storage "$RESEARCH_ID" --backup-dir "$fixture/occupied" --yes || move_exit=$?
+printf 'Expected exit 1, got %s\n' "$move_exit"
+test "$move_exit" -eq 1
+```
+
+The audit should recommend the first snapshot for `approved.txt`. The recovered file should contain `approved original` with mode `640`. The shared inode listing and both snapshot lists should match their before files. The occupied destination should be refused while the new repository stays usable. To repeat the experience in the menu, enter **10** in **Research Archive** or **M** on the selector. Choose **3** and an unused folder under `$fixture/new storage` to move the existing recovered copy. Then choose **8** in the main menu to see the updated saved paths. The **Notes** profile keeps its ID, settings, and repository.
+
+### Interruption recovery
+
+From the updated checkout, run the recovery checks in temporary fixtures. They exit a child process immediately before and after the rename, settings writes, commit marker, and journal removal. A separate process checks that recovery preserves the inode and that catalog, managed config, and legacy alias agree. The second test places an unexpected file at the old location, exercises the refusal, and exits another process during rollback before verifying the next retry.
+
+```bash
+python3 -m unittest -v \
+  tests.test_management.ManagementTests.test_fresh_process_recovers_every_publication_step \
+  tests.test_management.ManagementTests.test_interrupted_recovery_and_ambiguous_disk_state
+```
+
+For an actual interrupted move, run the updated command with the same application state, for example `linux-backup --profile PROFILE_ID status`. A prepared move rolls back and a committed move is verified. If recovery stops, retain `relocation-pending.json` and `relocations.json` in the app settings directory. Read the reported old and new paths and make the original filesystem and settings accessible again. If the app reports an unexpected entry or edited settings, preserve copies and verify the recorded inode and before/after values before clearing a conflict. Never replace or merge a directory as a repair. Retry the status command, then compare snapshots and restore a sample. A dry run leaves any existing pending state alone.
+
+### Scheduler check after relocation
+
+Keep the acceptance fixture's `app`, `fixture`, `RESEARCH_ID`, `NOTES_ID`, `new_repo`, and `XDG_CONFIG_HOME` values. First check that cron is active in Kali. Save the current snapshot list, print a temporary crontab line, and add that line with `crontab -e`. Its stable ID is the same one used before relocating.
+
+```bash
+systemctl is-active cron
+"$app" --profile "$RESEARCH_ID" snapshots > "$fixture/before-cron"
+printf '* * * * * XDG_CONFIG_HOME="%s" "%s" --profile %s backup >> "%s" 2>&1 # CIT244-MOVE-TEST\n' \
+  "$XDG_CONFIG_HOME" "$app" "$RESEARCH_ID" "$fixture/move-cron.log"
+crontab -e
+```
+
+Wait across a minute boundary without running a manual backup. Edit the crontab again to remove only the line ending `# CIT244-MOVE-TEST`, then inspect the evidence.
+
+```bash
+crontab -l
+tail -n 20 "$fixture/move-cron.log"
+cron_id=$(awk '/Verified backup published:/ { id=$4 } END { print id }' "$fixture/move-cron.log")
+test -n "$cron_id"
+grep -F "[$RESEARCH_ID]" "$fixture/move-cron.log"
+grep -F "$cron_id" "$fixture/before-cron"   # Expect no match
+"$app" --profile "$RESEARCH_ID" snapshots | grep -F "$cron_id"
+test -f "$new_repo/snapshots/$cron_id/manifest.json"
+test ! -e "$fixture/research-repo"
+"$app" --profile "$NOTES_ID" snapshots | diff -u "$fixture/notes.before" -
+```
+
+Record the scheduled log, the new snapshot ID in the relocated repository, and the unchanged snapshot list for **Notes**. If cron is inactive, the earlier scheduling section shows how to enable it. [Cron setup](#prove-the-backup-was-scheduled)
 
 ## Run the checks and create the demo
 
@@ -107,6 +212,7 @@ Set `EVIDENCE` to the full path shown after `Demo evidence directory`, then insp
 
 ```bash
 EVIDENCE='PASTE_THE_EXACT_PRINTED_EVIDENCE_PATH'
+export XDG_CONFIG_HOME="$EVIDENCE/settings"
 cat "$EVIDENCE/NEXT-STEPS.txt"
 cat "$EVIDENCE/menu-restored/nested/.lab/settings.conf"
 stat -c '%a %n' "$EVIDENCE/menu-restored/nested/.lab/settings.conf"

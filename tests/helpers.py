@@ -1,7 +1,9 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from integrity_backup.config import Config
 
@@ -11,6 +13,9 @@ class TemporarySource(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="cit244-tests-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+        environment = patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "app-state")})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.source = self.root / "source"
         self.source.mkdir()
         self.config = Config(self.source, self.root / "repository", self.root / "restored", 0, 26)

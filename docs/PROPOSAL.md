@@ -28,10 +28,11 @@ Essential features:
 3. Create verified full/incremental snapshots with rsync and schedule them through a user crontab.
 4. Restore one selected regular file into an independent, checked export without overwriting source, snapshots, or an existing output.
 5. Display free space, last verified recovery point, overdue status, and latest attempt for one or all Backup Profiles without hashing source files.
+6. Manage a registered profile by changing its display label or relocating one of its storage directories on the same filesystem. Keep the stable ID and source. Review storage changes and use a durable journal to recover interrupted moves.
 
 ## 5. Technologies & Resources
 
-The utility uses Python 3.10+ and a Bash demo launcher. Standard-library modules include `argparse`, `hashlib`, `pathlib`, `json`, `subprocess`, `tempfile`, `fcntl`, and `unittest`. Linux tools include rsync and user cron. Students can run the application directly with `python3`, install the `linux-backup` command with pipx, or start the same menu from a per-user desktop launcher.
+The utility uses Python 3.10+ and a Bash demo launcher. Standard-library modules include `argparse`, `hashlib`, `pathlib`, `json`, `subprocess`, `tempfile`, `fcntl`, `ctypes`, and `unittest`. Linux tools include rsync and user cron. Storage relocation uses Linux no-overwrite directory renames and requires current app versions that share the same application state. Students can run the application directly with `python3`, install the `linux-backup` command with pipx, or start the same menu from a per-user desktop launcher.
 
 Kali Linux in VMware is the target. Students run the app, tests, demo, and user cron jobs as their logged-in account. Package installation and enabling cron can require `sudo`. A Linux filesystem that supports hard links is needed for storage reuse. A same-disk repository demonstrates recovery from file mistakes. A separate storage device is needed for recovery from source disk failure. The operator manages retention.
 

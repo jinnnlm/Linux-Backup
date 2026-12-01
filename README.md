@@ -53,12 +53,12 @@ Run `linux-backup` or `linux-backup menu` to open **Select Backup Profile**. Cho
 linux-backup
 ```
 
-Press Enter after each answer. These are the wizard defaults for a new Backup Profile named `Durban` with illustrative ID `5c37737bd4a7`.
+Press Enter after each answer. You choose the display name, and Linux Backup automatically generates a stable profile ID. For a new profile named `Thesis Draft`, the wizard suggests these paths. `PROFILE_ID` stands for the ID shown by the wizard.
 
 | Setting | Suggested path |
 | --- | --- |
-| Backup repository | `~/Backups/LinuxBackup/Durban-5c37737bd4a7` |
-| Restore destination | `~/Recovered/LinuxBackup/Durban-5c37737bd4a7` |
+| Backup repository | `~/Backups/LinuxBackup/Thesis-Draft-PROFILE_ID` |
+| Restore destination | `~/Recovered/LinuxBackup/Thesis-Draft-PROFILE_ID` |
 
 New defaults use `<readable-name>-<stable-id>`. The prefix keeps ASCII letters and digits, converts spaces and punctuation to hyphens, and uses `Profile` if normalization leaves no usable characters. The suffix is the full stable ID used by commands and cron. Existing Backup Profiles retain their stored paths, including ID-only folders, imported settings, and custom destinations. Choose **8 — View Profile Details** to check the actual paths.
 
@@ -102,6 +102,7 @@ At **Select Backup Profile**, choose a listed number or use an action letter.
 | A | Add Backup Profile. |
 | S | View All Profiles Status. |
 | U | Audit Selected Profiles. |
+| M | Manage a registered profile, including when its source is offline. |
 | Q | Exit. |
 
 | Number | Label | Purpose | Required inputs |
@@ -115,6 +116,7 @@ At **Select Backup Profile**, choose a listed number or use an action letter.
 | 7 | Exit | Close Linux Backup. | None. |
 | 8 | View Profile Details | Show the stable ID, directories, thresholds, and explicit backup command. | None. |
 | 9 | Switch Profile | Return to the selector. | None. |
+| 10 | Manage Profile | Rename the display label, move the backup repository, or change the restore destination. | Select a registered profile. Review and confirm changes. |
 
 For a file directly inside the source, enter a name such as `example.txt`. A nested file uses a path such as `notes/example.txt`. Copy the full snapshot ID from the audit recommendation or snapshot list. For a restore, review the displayed ID, file, and destination before typing `yes`. Pressing Enter at the destination prompt uses the configured restore directory. An existing baseline is separate from your backups. Replace it only when you intend to approve the current source as the new reference.
 
@@ -175,6 +177,28 @@ linux-backup profiles audit --ids PROFILE_ID_A PROFILE_ID_B --report "$HOME/sele
 ```
 
 Use exactly one of `--ids` or `--all`. An explicit audit of an empty catalog fails. Use a new report filename outside all registered sources, repositories, restore destinations, and application settings. Linux Backup checks the destination before scanning and again before saving. It refuses symlink paths, existing files, or a destination it cannot verify against the catalog. A missing source can still appear as an error in a combined report when its registered paths can be checked. A corrupt config can prevent that report from being saved. Completed audits with profile errors can produce a report and exit nonzero. An interrupted audit leaves its partial results on the terminal.
+
+## Manage Profile
+
+Open **10 Manage Profile** from a registered profile, or choose **M** at the selector and pick a listed profile. The submenu shows the stable ID, source, and saved paths. Choose **1** to rename the display label, **2** to change the backup repository, **3** to change the restore destination, or **4** to go back. An independent `--config` menu requires switching to a registered profile for management.
+
+A label change keeps the stable ID and all directories. A storage change affects one profile and one directory per operation. The source stays in place. For an existing directory, a same-filesystem rename preserves its inode, permissions, and hard links. Use a new, complete profile directory with an existing writable parent. Even an empty folder or dangling link at the new location is refused. A missing or uninitialized repository must be reconnected or repaired first. If the restore folder has never been created, you can change its saved destination without moving any files.
+
+```bash
+linux-backup profiles rename PROFILE_ID "New Display Name"
+linux-backup profiles move-storage PROFILE_ID --backup-dir /new/parent/Profile-ID --dry-run
+linux-backup profiles move-storage PROFILE_ID --backup-dir /new/parent/Profile-ID --yes
+linux-backup profiles move-storage PROFILE_ID --restore-dir /new/parent/Profile-ID --dry-run
+linux-backup profiles move-storage PROFILE_ID --restore-dir /new/parent/Profile-ID --yes
+```
+
+Use one destination flag and one approval mode. Without `--yes` or `--dry-run`, a terminal prompts for `yes` after the preview. Other responses cancel. An unattended command requires an explicit approval mode. The command succeeds without change if the canonical destination already matches the saved path. If a backup or relocation is active, a conflicting command may exit `3`. Retry once it finishes. A failed move exits `1`, a syntax error exits `2`, and Ctrl+C exits `130`.
+
+Before relocating, update every installed or direct command and every scheduled job that shares the application state. Close older sessions and make sure participating commands use the same `XDG_CONFIG_HOME` or the same per-user default. The app coordinates those commands. External filesystem edits and older versions are outside that coordination. Linux and the storage filesystem must support no-overwrite `renameat2`.
+
+The move updates the selected catalog entry, its managed config, and a legacy default config that points to the same source and old location. Conflicting legacy paths block the move. Update separate config copies and any custom log paths under the moved directory yourself. Retired paths stay reserved, so stale configs are refused even after another move. The stable `--profile ID` in scheduled commands remains valid. The app leaves the crontab and historical logs as they are.
+
+After a move, inspect `status` and `snapshots` with the same profile ID and restore a sample file. If interrupted, rerun a normal command to trigger recovery. Preserve the pending journal and both paths if the app reports an ambiguous state. [Fixture walkthrough and recovery](docs/DEMO.md#manage-profile-acceptance)
 
 ## Command and configuration reference
 
@@ -385,6 +409,8 @@ After pushing the reviewed revision, verify `pipx install .` and `linux-backup -
 | [service.py](integrity_backup/service.py) | Baselines, audits, approved-version lookup, rsync staging and verification, restore, and status. |
 | [scanner.py](integrity_backup/scanner.py) | Streaming SHA-256 and file metadata capture for baselines and verification. |
 | [repository.py](integrity_backup/repository.py) | Repository identity, writer lock, snapshot lookup, and attempt history. |
+| [coordination.py](integrity_backup/coordination.py) | Shared/exclusive operation lock, durable state writes, and retired-path checks. |
+| [management.py](integrity_backup/management.py) | Label updates, move previews, no-overwrite relocation, and journal recovery. |
 | [manifests.py](integrity_backup/manifests.py) | JSON schemas, validation, timestamps, and atomic metadata writes. |
 | [paths.py](integrity_backup/paths.py) | Containment, IDs, symlink rejection, and safe directory traversal. |
 | [presentation.py](integrity_backup/presentation.py) | Terminal summaries and saved audit reports. |
@@ -392,6 +418,7 @@ After pushing the reviewed revision, verify `pipx install .` and `linux-backup -
 | [profile_demo.sh](scripts/profile_demo.sh) | Isolated Backup Profile migration, switch, restore, and partial-review demo. |
 | [install_launcher.py](scripts/install_launcher.py) | Kali desktop menu launcher for the installed executable. |
 | [test_cli.py](tests/test_cli.py), [test_core.py](tests/test_core.py), [test_profiles.py](tests/test_profiles.py) | CLI, launcher, backup and restore, profile isolation, review safety, and compatibility regression tests. |
+| [test_management.py](tests/test_management.py) | Profile management, interrupted transactions, relocation safety, and competing CLI subprocesses. |
 | [pyproject.toml](pyproject.toml) | Package metadata and the `linux-backup` console entry point. |
 
 ## License and support

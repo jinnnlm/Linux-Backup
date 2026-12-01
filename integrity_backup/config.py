@@ -7,7 +7,6 @@ from pathlib import Path
 import shlex
 
 from .errors import AppError
-from .manifests import atomic_json
 from .paths import disjoint, no_symlinks, user_path
 
 DEFAULT_MINIMUM_FREE_MIB = 100
@@ -110,13 +109,11 @@ def require_source(source: Path):
         raise AppError(f"Cannot read or search the source directory: {source}. Check directory permissions.")
 
 
-def setup_config(path: Path) -> Config | None:
+def setup_config(path: Path, *, inspect, publish) -> Config | None:
     """Collect and validate a config, then replace it only after confirmation."""
-    no_symlinks(path)
-    replacing = path.exists()
+    original = inspect(path)
+    replacing = original is not None
     if replacing:
-        if not path.is_file():
-            raise AppError(f"Configuration path is not a regular file: {path}")
         if input(f"Replace the configuration at {path}? Type yes: ").strip().lower() != "yes":
             print("Setup cancelled.")
             return None
@@ -141,7 +138,7 @@ def setup_config(path: Path) -> Config | None:
     raw.update(source_dir=str(config.source_dir), repository_dir=str(config.repository_dir),
                restore_dir=str(config.restore_dir))
     try:
-        atomic_json(path, raw, replace=replacing)
+        publish(path, raw, original)
     except FileExistsError as exc:
         raise AppError(f"Configuration appeared at {path} during setup. Rerun setup to confirm replacement.") from exc
     print(f"Configuration saved to {path}")

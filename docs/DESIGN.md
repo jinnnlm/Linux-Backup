@@ -13,6 +13,7 @@ A shared Linux workspace can lose approved work when a file is deleted, edited, 
 | Operation | User-visible result |
 | --- | --- |
 | Backup Profile selection | Register distinct existing directories, choose by display name, and switch or inspect details. CLI jobs use stable IDs. |
+| Manage Profile | Rename a display label or relocate one profile storage location without changing its ID or source. Preview and confirm before applying changes. |
 | Baseline | Approve the current set of regular files and modes. Replacing approval requires `--replace` or explicit menu confirmation. |
 | Audit | Report counts and paths for additions, deletions, content changes, and mode changes. Identify the newest matching approved snapshot when available. Optionally save the report. |
 | Backup | Create a dated verified snapshot. Reuse eligible unchanged files from an earlier snapshot. Publish only after verification. |
@@ -32,6 +33,8 @@ flowchart TD
   desktop[Desktop terminal launcher] --> installed
   cli --> selector[Backup Profile selector and catalog]
   selector --> menu[One profile action menu]
+  selector --> management[Manage Profile]
+  menu --> management
   selector --> reviews[Explicit combined reviews]
   cli --> reviews
   reviews --> operations
@@ -55,7 +58,7 @@ The app directory is `linux-backup/` under `$XDG_CONFIG_HOME`, with `~/.config` 
 
 The catalog records each ID, name, and canonical path anchors. Per-profile JSON uses the standard config fields. Reads verify the loaded paths agree with those anchors. Registration rejects duplicate names and sources and checks all directory roles for overlap, including application metadata paths. Symlink checks precede resolution. The repository identity guard rejects unowned nonempty repositories. The wizard reviews the expanded paths and requires confirmation before any settings write.
 
-The Add Backup Profile wizard suggests `~/Backups/LinuxBackup/<readable-name>-<stable-id>` and `~/Recovered/LinuxBackup/<readable-name>-<stable-id>`. `profiles.storage_prefix` normalizes the validated name with NFKD, removes combining marks, replaces runs outside ASCII letters and digits with hyphens, and trims the result to at most 48 characters. An empty prefix becomes `Profile`. The wizard appends the full generated ID so equal prefixes still produce distinct paths. This calculation runs only at creation. Add saves the confirmed absolute paths and later operations use those paths, including ID-only directories and imported or customized settings.
+The Add Backup Profile wizard suggests `~/Backups/LinuxBackup/<readable-name>-<stable-id>` and `~/Recovered/LinuxBackup/<readable-name>-<stable-id>`. `profiles.storage_prefix` normalizes the validated name with NFKD, removes combining marks, replaces runs outside ASCII letters and digits with hyphens, and trims the result to at most 48 characters. An empty prefix becomes `Profile`. The wizard appends the full generated ID so equal prefixes still produce distinct paths. Manage Profile uses the same calculation to suggest a new directory during review. Ordinary operations use saved absolute paths, including ID-only, imported, and custom directories.
 
 Registration takes the nonblocking `.profiles.lock`, rechecks against the current catalog, writes the complete settings to a new filename, then publishes the catalog by atomic replacement. A failure between the two writes can leave an unlisted settings file. The earlier catalog remains valid. Exact orphaned legacy settings can be reused on retry. Malformed catalog data is reported instead of reset.
 
@@ -93,6 +96,18 @@ Audit compares the live and baseline path sets. Bytes and permissions are compar
 
 Keep the source quiet while running backup. Pre- and post-copy scans detect many changes, but the filesystem remains live between observations. An actual disk-full error can occur after checking the floor and may also prevent recording an attempt. stderr and redirected cron output carry the error in that case. Config or lock failures before a writer starts are reported to stderr. A crash can leave unlisted staging. The operator can inspect it and remove abandoned staging after confirming no job is running. Retention is manual. Use physically separate storage for protection from source disk failure.
 
+## Profile management and relocation recovery
+
+The label update takes the catalog writer lock and replaces only the selected row's name. The catalog uses the same normalized duplicate check as add. Menus and commands keep the stable ID and read the current settings each time.
+
+The shared operation lock at `.operations.lock` sits in application state. CLI entry points acquire it before reading a target and retain it through the last path use. The lock order is operation lock first, then the catalog writer lock for short settings work or the repository writer lock for data operations. Combined reviews release the catalog writer lock before scans. Management releases all locks for input and rebuilds the reviewed plan under the exclusive operation lock. If a backup is using shared access, an exclusive relocation attempt returns retryable exit `3`.
+
+The relocation plan captures the selected raw catalog row, previous managed JSON and known alias contents, directory and parent inode identities, and the completed snapshot IDs. It checks path isolation, permissions, device IDs, and space for application metadata. A same-filesystem move uses descriptor-relative Linux `renameat2` with `RENAME_NOREPLACE`; settings-only restore changes leave the filesystem directories alone. The relocation checks repository identity and completed snapshot manifests without rehashing the stored files.
+
+Before mutation, the app writes and syncs `relocation-pending.json` with a prepared plan. It syncs the renamed directory entries and atomically replaces the affected settings and relocation history. It verifies the stored location and settings agreement before marking the journal committed. A fresh process under exclusive access rolls back a prepared transaction or verifies a committed transaction before removing the journal. Rollback writes accept only recorded metadata values and move the recorded inode back only when the old path is unoccupied. Repeating recovery after another interruption is safe. Ambiguous state retains the journal and reserves both paths. Unrelated explicit configs can continue if the reservation records are readable.
+
+The durable `relocations.json` keeps retired paths reserved after the journal clears and after further moves. A legacy config for the same source and old path is updated in the transaction. Other legacy overlaps are rejected. Separate config copies and user-chosen log targets require manual updates. All commands that share the state, including cron and direct checkout scripts, must be updated before moving. External edits and older executables cannot be coordinated.
+
 ## Restore and status
 
 Restore validates the snapshot ID, loads the completed manifest, and finds the selected relative file. It rejects traversal, symlink components, protected destinations, and an existing output. Linux directory descriptors with `O_NOFOLLOW` protect the source and destination walks. The recovered copy is written to a temporary file, checked against the manifest, given the recorded mode, and flushed. An atomic no-overwrite link publishes the independent output, and the temporary name is unlinked. The snapshot's inode is never used for the exported copy.
@@ -113,6 +128,7 @@ The audit resolves the entire requested selection to ordered, deduplicated stabl
 | Add, inspect and switch Backup Profiles | `profiles add`, `profile_menu.selector`, `ProfileRegistry` | Five-source registry test, duplicate and overlap checks, switch and details, failed publication and writer contention tests. |
 | Suggest readable storage and retain existing paths | `profiles.storage_prefix`, `profile_menu.add_profile`, `ProfileRegistry.load` | Prefix bounds and punctuation, Unicode fallback, distinct IDs after prefix collisions, and live audit against an existing ID-only snapshot. |
 | Keep legacy and scheduled targets stable | `ProfileRegistry.register_legacy`, `--profile`, `--config` | Real-rsync legacy and fixed-target regressions, relative paths, and explicit config operation with a corrupt catalog. |
+| Manage one profile and retain recoverability | `profiles rename`, `profiles move-storage`, `management.py`, `coordination.py` | Normalized names, alias publication, real hard-link preservation, no-overwrite race, injected crashes, and competing CLI processes. |
 | Configure independent paths and thresholds | `setup`, `config.default_config_path`, `validate_config`, `atomic_json` | `SetupTests`, `ConfigPathTests`, and `ConfigurationTests` cover XDG, explicit override, bad input, declined and interrupted setup. |
 | Approve or deliberately replace the reference | `baseline`, `service.create_baseline`, `scanner.scan` | `BaselineTests`, `ScannerTests`, menu replacement test, and demo. |
 | Audit changes and save the approved-version recommendation | `audit --report`, `service.audit`, `compare_files` | Scanner categories, unreadable CLI audit, CLI report and newest-match tests, and demo. |

@@ -25,6 +25,8 @@ def main():
         raise AppError("Run the demo as your logged-in Linux user without sudo.")
     # Resolve this new fixture because /var/tmp itself can be a symlink.
     evidence = Path(tempfile.mkdtemp(prefix="cit244-demo-", dir="/var/tmp")).resolve()
+    os.environ["XDG_CONFIG_HOME"] = str(evidence / "settings")
+    state_prefix = "XDG_CONFIG_HOME=" + shlex.quote(os.environ["XDG_CONFIG_HOME"]) + " "
     print(f"Demo evidence directory: {evidence}", flush=True)
     source = evidence / "source"
     (source / "nested/.lab").mkdir(parents=True)
@@ -55,13 +57,14 @@ def main():
 
     def run(*args, expected=0, using=config_path):
         command = [str(python), str(entry), "--config", str(using), *map(str, args)]
-        print("\n$ " + shlex.join(command), flush=True)
+        display = state_prefix + shlex.join(command)
+        print("\n$ " + display, flush=True)
         result = subprocess.run(command, text=True, capture_output=True, cwd=evidence)
         print(result.stdout, end="")
         if result.stderr:
             print(result.stderr, end="", file=sys.stderr)
         with transcript.open("a", encoding="utf-8") as stream:
-            stream.write("$ " + shlex.join(command) + "\n" + result.stdout + result.stderr + f"exit={result.returncode}\n")
+            stream.write("$ " + display + "\n" + result.stdout + result.stderr + f"exit={result.returncode}\n")
         if result.returncode != expected:
             raise AppError(f"Expected exit {expected}, got {result.returncode}. Evidence retained at {evidence}")
         return result
@@ -129,7 +132,7 @@ def main():
     atomic_json(menu_config, config_data)
     menu = [str(python), str(entry), "--config", str(menu_config), "menu"]
     cron_log = evidence / "cron.log"
-    cron_command = shlex.join([str(python), str(entry), "--config", str(config_path), "backup"])
+    cron_command = state_prefix + shlex.join([str(python), str(entry), "--config", str(config_path), "backup"])
     # Cron interprets percent signs even inside quotes. Its config stays pinned to
     # this fixture if a future demo updates the project-root menu config.
     cron_command = f"{cron_command} >> {shlex.quote(str(cron_log))} 2>&1".replace("%", "\\%")
@@ -138,15 +141,15 @@ def main():
         f"Snapshot manifests: {Repository(config).snapshots_dir}/*/manifest.json",
         f"Approved snapshot: {first['id']}", f"Latest verified snapshot: {second['id']}",
         f"Restored check file: {restored}", f"Menu restore folder: {config.restore_dir}",
-        "", "Open the numbered menu in Kali", shlex.join(menu),
+        "", "Open the numbered menu in Kali", state_prefix + shlex.join(menu),
         "Choose 2 to audit, 5 to restore nested/.lab/settings.conf from the approved snapshot, and 6 for status.",
-        "", "Status command", shlex.join([str(python), str(entry), "--config", str(menu_config), "status"]),
+        "", "Status command", state_prefix + shlex.join([str(python), str(entry), "--config", str(menu_config), "status"]),
         "", "Daily cron example at 18:00 in Kali", f"0 18 * * * {cron_command} # CIT244-DAILY",
         "", "Temporary cron test entry for manual addition with crontab -e",
         f"* * * * * {cron_command} # CIT244-TEST",
         "Wait across a minute boundary, then run:",
         "tail -n 20 " + shlex.quote(str(cron_log)),
-        shlex.join([str(python), str(entry), "--config", str(config_path), "status"]),
+        state_prefix + shlex.join([str(python), str(entry), "--config", str(config_path), "status"]),
         "crontab -l", "Remove ONLY the line ending # CIT244-TEST with crontab -e after collecting evidence.",
         "A scheduler-created third snapshot and a new success timestamp prove cron ran; this script does not edit cron.",
         "", "All demo assertions passed. Evidence is retained; no temporary fixture is auto-deleted.",

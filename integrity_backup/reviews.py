@@ -3,6 +3,7 @@ import os
 
 from . import service
 from .config import require_source
+from .coordination import check_paths
 from .errors import AppError, RepositoryBusy
 from .manifests import utc_now
 from .paths import disjoint, inside, no_symlinks, user_path
@@ -18,6 +19,11 @@ def failure_code(current, error):
     return 3 if current != 1 and isinstance(error, RepositoryBusy) else 1
 
 
+def load_review_profile(registry, entry, *, check_source=True):
+    check_paths(registry.root, *entry.paths, identity=entry.id)
+    return registry.load(entry, check_source=check_source)
+
+
 def overview(registry, entries):
     """Check availability and metadata without auditing source contents."""
     if not entries:
@@ -29,7 +35,7 @@ def overview(registry, entries):
         print(f"\n{heading(entry)}")
         source_state = "Unknown"
         try:
-            config = registry.load(entry, check_source=False)
+            config = load_review_profile(registry, entry, check_source=False)
             try:
                 require_source(config.source_dir)
                 source_state = "Available"
@@ -39,7 +45,8 @@ def overview(registry, entries):
             result = service.status(config)
             if result["baseline_error"]:
                 code = 1
-            print(f"Source availability: {source_state}")
+            print(f"Source availability: {source_state}\nBackup repository: {entry.repository}"
+                  f"\nRestore destination: {entry.restore or 'Not configured'}")
             print(status_text(result), end="")
         except (AppError, OSError) as exc:
             code = failure_code(code, exc)
@@ -53,6 +60,7 @@ def report_destination(registry, filename, entries):
     path = user_path(filename).absolute()
     no_symlinks(path)
     path = path.resolve()
+    check_paths(registry.root, path)
     if inside(path, registry.root):
         raise AppError("Report destination must be outside application and Backup Profile settings.")
     if path.exists():
@@ -116,7 +124,7 @@ def audit_profiles(registry, selected, report=None, *, entries):
         for entry in targets:
             emit(f"\n{heading(entry)}\nObservation started: {utc_now()}")
             try:
-                result = service.audit(registry.load(entry))
+                result = service.audit(load_review_profile(registry, entry))
                 emit(audit_text(result).rstrip())
                 counts = ", ".join(f"{kind} {count}" for kind, count in result["totals"].items())
                 outcome = f"OK — {result['changed_paths']} unique changed paths, {counts}"

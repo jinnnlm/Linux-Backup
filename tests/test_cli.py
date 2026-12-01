@@ -161,13 +161,14 @@ class SetupTests(TemporarySource):
     def test_interrupted_config_write_preserves_existing_file(self):
         self.assertEqual(self.invoke("setup", inputs=self.values()).returncode, 0)
         before = self.settings.read_bytes()
+        saved_files = set(self.settings.parent.iterdir())
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.profile)}), \
                 patch("builtins.input", side_effect=["yes", *self.values(floor="2").splitlines()]), \
                 patch("integrity_backup.manifests.os.replace", side_effect=KeyboardInterrupt), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(main(["setup"]), 130)
         self.assertEqual(self.settings.read_bytes(), before)
-        self.assertEqual(list(self.settings.parent.iterdir()), [self.settings])
+        self.assertEqual(set(self.settings.parent.iterdir()), saved_files)
 
     def test_missing_config_does_not_prompt_unattended_backup_but_menu_offers_profile(self):
         result = self.invoke("backup", inputs="yes\n")

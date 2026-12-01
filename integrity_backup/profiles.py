@@ -8,6 +8,7 @@ import unicodedata
 from uuid import uuid4
 
 from .config import default_config_path, load_config, validate_config
+from .coordination import HISTORY, LOCK, PENDING, check_paths
 from .errors import AppError, RepositoryBusy
 from .manifests import atomic_json, read_json
 from .paths import disjoint, no_symlinks
@@ -79,6 +80,8 @@ class ProfileRegistry:
 
     def __init__(self):
         self.legacy = default_config_path()
+        no_symlinks(self.legacy.parent)
+        self.legacy = self.legacy.parent.resolve() / self.legacy.name
         self.root = self.legacy.parent
         self.catalog = self.root / "profiles.json"
 
@@ -89,7 +92,8 @@ class ProfileRegistry:
 
     @property
     def metadata_paths(self):
-        return self.legacy, self.catalog, self.root / ".profiles.lock", self.root / "profiles"
+        return (self.legacy, self.catalog, *(self.root / name for name in
+                (".profiles.lock", "profiles", LOCK, PENDING, HISTORY)))
 
     def entries(self):
         """Read a stable list without touching profile sources or backup data."""
@@ -181,6 +185,7 @@ class ProfileRegistry:
 
     def _publish(self, entry, config, entries):
         self._check_isolation(entry, entries)
+        check_paths(self.root, *entry.paths, changing_settings=True)
         Repository(config).check_identity()
         # Readers see the catalog entry only after the complete config exists.
         # A failed catalog write may leave an unlisted settings file, never a
@@ -203,10 +208,11 @@ class ProfileRegistry:
             return None
         if not self.legacy.exists() and not self.legacy.is_symlink():
             return None
-        # Load against the legacy file's parent *before* serializing absolute paths.
-        config = load_config(self.legacy)
         with self.write_lock():
             entries = self.entries()
+            # Resolve relative paths from the legacy config and serialize under
+            # the same lock that protects replacement through setup.
+            config = load_config(self.legacy)
             if any(entry.id == "default" or entry.source == config.source_dir for entry in entries):
                 return None
             entry = Profile("default", "Default", *path_values(config))
@@ -215,6 +221,7 @@ class ProfileRegistry:
             no_symlinks(target)
             if target.exists() and read_json(target) == settings(config):
                 self._check_isolation(entry, entries)
+                check_paths(self.root, *entry.paths, changing_settings=True)
                 Repository(config).check_identity()
                 atomic_json(self.catalog, {"version": 1, "profiles": [p.record() for p in (*entries, entry)]})
             else:

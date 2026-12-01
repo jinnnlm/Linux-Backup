@@ -2,6 +2,17 @@
 
 December 01, 2026 · Asia/Manila
 
+## Manage Profile update
+
+| Check | Observed result |
+| --- | --- |
+| Ubuntu WSL `CIT244_TEST_INSTALLED=… python3 -m unittest discover -s tests -q` | **68 passed, zero skipped** as UID 1000 with Python 3.12.3 and real rsync 3.2.7. Includes snapshot and hard-link preservation, native no-overwrite races, validation and rollback, injected process exits at each publication step, and recovery after another interrupted process. |
+| Isolated pipx installation and another working directory | Verified the installed 1.1.0 command with private XDG state. Competing scheduled-style backup commands received exit `3` during relocation. An idle menu refreshed to the new paths. A later installed backup used the same ID and wrote the logged snapshot to the relocated repository. These were direct subprocess checks. |
+| WSL demos and installed acceptance walkthrough | Both existing demos passed. The two-profile walkthrough kept both snapshot lists, the baseline, and shared inodes. The installed menu moved the restored copy, which contained `approved original` with mode `640`. An occupied destination returned exit `1`. Evidence is in `/var/tmp/cit244-manage-checks-3dGwmR`. |
+| Windows portable suite | **9 passed, 59 skipped**. Skips require Linux or rsync. |
+
+The relocation fixtures never use real profile paths. See the [two-profile acceptance walkthrough](DEMO.md#manage-profile-acceptance) for snapshot, inode, baseline, and restore checks, and the [interruption recovery procedure](DEMO.md#interruption-recovery) for the isolated failure tests.
+
 ## Readable storage naming update
 
 | Check | Observed result |
@@ -47,3 +58,5 @@ bash scripts/profile_demo.sh
 ```
 
 For the desktop check, run `python3 scripts/install_launcher.py "$app"` and open **Linux Backup** from Kali's applications menu. For the actual scheduler check, run `sudo systemctl enable --now cron` and follow the [per-profile cron procedure](DEMO.md#prove-the-backup-was-scheduled). Capture the fixed profile ID, before and after snapshot lists, and log. Confirm that changing the interactive selection does not affect the job target, then remove only the test entry.
+
+To verify scheduling after relocation, follow the [temporary same-ID cron check](DEMO.md#scheduler-check-after-relocation). Compare the log's new snapshot ID with the snapshot manifest under the relocated path. The Kali desktop and live cron are separate from the observed WSL results.

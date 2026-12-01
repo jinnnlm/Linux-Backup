@@ -14,6 +14,7 @@ from unittest.mock import patch
 from integrity_backup import service
 from integrity_backup.cli import main
 from integrity_backup.config import Config
+from integrity_backup.coordination import LOCK
 from integrity_backup.errors import AppError, RepositoryBusy
 from integrity_backup.manifests import atomic_json, utc_now
 from integrity_backup.profiles import ProfileRegistry, new_id, storage_prefix
@@ -238,7 +239,7 @@ class ProfileTests(TemporarySource):
         code, _, err = self.invoke("profiles", "audit", "--all")
         self.assertEqual(code, 1)
         self.assertIn("No Backup Profiles configured", err)
-        self.registry.catalog.parent.mkdir(parents=True)
+        self.registry.catalog.parent.mkdir(parents=True, exist_ok=True)
         self.registry.catalog.write_text("not JSON")
         for arguments in [
             ("profiles", "audit"), ("profiles", "audit", "--ids"),
@@ -463,7 +464,7 @@ class ProfileTests(TemporarySource):
         tracked = [self.registry.root, *(cfg.repository_dir for _, cfg in pairs)]
         def contents():
             return {path: (path.read_bytes(), path.stat().st_mode) for root in tracked
-                    for path in root.rglob("*") if path.is_file() and path.name != ".profiles.lock"}
+                    for path in root.rglob("*") if path.is_file() and path.name not in (LOCK, ".profiles.lock")}
 
         before = contents()
         with patch("integrity_backup.service.scan", side_effect=AssertionError("status must not scan")), \
