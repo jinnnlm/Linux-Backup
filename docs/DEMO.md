@@ -1,9 +1,58 @@
-# Kali Linux demonstration
+# TraceBack demonstration on Kali Linux
 
 Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque  
 CIT 244 / BSIT-4A · December 04, 2026 · jimlloyd.mondragon@wvsu.edu.ph
 
-## Presentation outline
+## Desktop acceptance on Kali Xfce
+
+Explain the problem in one example. A working file can be edited after approval, and the newest backup can legitimately contain the edit. TraceBack uses a SHA-256 baseline and recorded permissions to find the verified snapshot with the approved bytes and mode. Python and rsync perform the backup and recovery. The Qt desktop runs those operations in the background.
+
+From the checkout, install or refresh the desktop package and create an isolated practice catalog. These commands do not edit real profile settings.
+
+```bash
+pipx install --force ".[gui]"
+python3 scripts/install_launcher.py
+app="${PIPX_BIN_DIR:-$HOME/.local/bin}/traceback"
+fixture=$(mktemp -d /var/tmp/cit244-gui-demo.XXXXXX)
+export XDG_CONFIG_HOME="$fixture/settings"
+mkdir -p "$fixture/research/source" "$fixture/notes/source" "$fixture/relocated"
+printf 'approved original\n' > "$fixture/research/source/report.txt"
+printf 'archived notes\n' > "$fixture/research/source/removed.txt"
+printf 'same bytes, different mode\n' > "$fixture/research/source/permissions.txt"
+printf 'separate profile\n' > "$fixture/notes/source/notes.txt"
+chmod 640 "$fixture/research/source/report.txt" "$fixture/research/source/permissions.txt"
+printf 'Practice directory %s\n' "$fixture"
+"$app" gui
+```
+
+1. Open **TraceBack** from the Xfce applications menu. Confirm there is one entry with the emerald icon and that it opens the TraceBack window without a terminal. For the isolated exercise, use the launch from the command above.
+2. Use **Add Profile** twice. Name the practice profiles **Research** and **Notes**. Browse to each printed source and set distinct repository and recovery paths under the fixture. For Research, use `research-repo` and `research-restored`. For Notes, use `notes-repo` and `notes-restored`. Review the resolved paths and save. The app generates the IDs.
+3. In Research, open **More actions → Create / Replace Baseline**, confirm, then choose **Back Up Now**. Copy the first snapshot ID from the result dialog. For Notes, create its own baseline and backup. In the fixture terminal, run the four changes below and back up Research again.
+4. In **File Changes**, select both profiles through **Audit Profiles** and review the names and IDs before running. Expect four changed paths in Research and zero in Notes. Compare observation times and filter by **Content modified**. Export to a new path under the fixture outside the profile folders. Select Research's modified file and use **Restore Approved Version**. Confirm the older snapshot ID and output file. Compare the recovered text and mode with the original approved values and confirm the live file still says `edited source`.
+5. Open **Backup Profiles → Manage Profile** for Research. Rename it to **Research Archive**. Preview a move using `$fixture/relocated` as the parent and an unused folder name. Apply it, compare snapshot IDs, and restore a sample to a fresh output folder. Notes should retain its paths and snapshot IDs.
+6. Trigger a safe refusal by restoring to an already occupied output file or by previewing a move to a directory that already exists. Read the error and verify the earlier result stays accessible.
+7. Use **Appearance** in the header on either page. Try Dark and Light, close the window when idle, and reopen with the same XDG state. At 1280×720 and 1366×768, scroll tables and confirm the toolbar stays fixed. Increase display scaling and check the action buttons and keyboard focus. Press **Alt+P**, type a known profile, use Down and Enter, and verify that typing alone leaves the selected profile unchanged. Use **Ctrl+F** for the active page's search.
+8. Use **View Details** to copy the same Research ID, or run `"$app" profiles`. Adapt the [scheduler check after relocation](#scheduler-check-after-relocation) to this fixture by setting `RESEARCH_ID`, `NOTES_ID`, and `new_repo` from Details and collecting before lists. Confirm one cron-created log ID matches a manifest in the new repository. Remove only the temporary test entry.
+
+```bash
+printf 'edited source\n' > "$fixture/research/source/report.txt"
+printf 'new material\n' > "$fixture/research/source/added.txt"
+rm -- "$fixture/research/source/removed.txt"
+chmod 600 "$fixture/research/source/permissions.txt"
+```
+
+### Final screenshot checklist
+
+- The Xfce menu entry and Help / About showing the TraceBack icon and name.
+- Overview in Dark and Light, with the sidebar brand and the profile status and activity tables visible.
+- Profile setup or the searchable profile picker.
+- File Changes with the audit summary and the four change categories.
+- Backups & Recovery with right-aligned counts and byte sizes, plus the approved-version restore review.
+- Occupied-output refusal, followed by continued use of the app.
+
+Capture those views from the reviewed Kali build. Earlier Linux Backup captures show the prior identity. Keep the fixture and test logs separate from real profile records. [Desktop guide](GUI.md) · [Observed Wayland evidence](VERIFICATION.md)
+
+## Command-line presentation outline
 
 1. Explain how an edit, deletion, or permission change can make a working file differ from approval. Show the Backup Profile selector and distinct source paths. Both terminal entry points and the desktop launcher use the same operations.
 2. Show the baseline, first full snapshot, and second snapshot. Explain checksum verification, staging, and hard links.
@@ -13,20 +62,20 @@ CIT 244 / BSIT-4A · December 04, 2026 · jimlloyd.mondragon@wvsu.edu.ph
 
 ## Show setup and the installed launch
 
-In the final Kali checkout, install the application with pipx and verify the command. If an earlier `linux-backup` is installed, follow the README update steps after testing this checkout. [Installation and updates](../README.md)
+In the final Kali checkout, install the application with pipx and verify the command. If an earlier `linux-backup` is installed, follow the README update steps after testing this checkout. The numbered menu is useful for comparing the same actions in a terminal. [Installation and updates](../README.md)
 
 ```bash
 project_dir=$PWD
 pipx ensurepath
-pipx install .
-app="${PIPX_BIN_DIR:-$HOME/.local/bin}/linux-backup"
+pipx install ".[gui]"
+app="${PIPX_BIN_DIR:-$HOME/.local/bin}/traceback"
 "$app" --help
-python3 scripts/install_launcher.py "$app"
+python3 scripts/install_launcher.py "${PIPX_BIN_DIR:-$HOME/.local/bin}/traceback-gui"
 ```
 
-Run `"$app"` and choose **A — Add Backup Profile**. Enter a display name and an existing source. Linux Backup automatically generates a stable profile ID. A profile you name `Thesis Draft` gets suggestions such as `~/Backups/LinuxBackup/Thesis-Draft-PROFILE_ID` and `~/Recovered/LinuxBackup/Thesis-Draft-PROFILE_ID`, where `PROFILE_ID` stands for the generated ID. Press Enter for suggested storage and thresholds, review the paths, and type `yes` to save. Existing ID-only, imported, and custom paths remain the paths recorded for those profiles. [Full setup example](../README.md#one-time-setup)
+Run `"$app" menu` and choose **A — Add Backup Profile**. Enter a display name and an existing source. TraceBack automatically generates a stable profile ID. A profile you name `Thesis Draft` gets suggestions such as `~/Backups/LinuxBackup/Thesis-Draft-PROFILE_ID` and `~/Recovered/LinuxBackup/Thesis-Draft-PROFILE_ID`, where `PROFILE_ID` stands for the generated ID. Press Enter for suggested storage and thresholds, review the paths, and type `yes` to save. [Full setup example](../README.md#one-time-setup)
 
-Use `cd "$HOME"` and run `"$app"` to show the selector from outside the checkout. Select **Linux Backup** in Kali's applications menu to verify the desktop entry opens the same selector. Return to the checkout for the demos.
+Use `cd "$HOME"` and run `"$app" menu` to show the terminal selector from outside the checkout. Return to the checkout for the demos.
 
 ### Check suggested storage names
 
@@ -37,7 +86,7 @@ naming_check=$(mktemp -d /var/tmp/linux-backup-naming.XXXXXX)
 naming_check=$(cd "$naming_check" && pwd -P)
 mkdir "$naming_check/source"
 printf '%s\n' "$naming_check/source"
-XDG_CONFIG_HOME="$naming_check/settings" "$app"
+XDG_CONFIG_HOME="$naming_check/settings" "$app" menu
 ```
 
 Choose **A**, enter `Lab Notes` and the printed source path, accept the suggestions, and type `yes`. Select the new profile and choose **8**. Both saved paths should end in `Lab-Notes-` followed by the exact ID in the heading. Exit with **7**. To check a pre-existing profile in its usual catalog, run `"$app" --profile OLD_ID menu` with its real ID and choose **8**. Compare the source, repository, and restore paths to that profile's settings from before the update.
@@ -59,7 +108,7 @@ To walk through it manually, set `PROFILE_EVIDENCE` to the exact printed directo
 PROFILE_EVIDENCE='PASTE_THE_PRINTED_BACKUP_PROFILE_EVIDENCE_PATH'
 export XDG_CONFIG_HOME="$PROFILE_EVIDENCE/settings"
 linux-backup profiles
-linux-backup
+linux-backup menu
 ```
 
 1. Confirm Default is already registered and shows its original baseline and snapshot under **6**. Choose **9** and select Thesis. Use **8** to show its ID and paths, and **2** to compare the edited file to approval. Use **5** with the approved snapshot ID, `notes.txt`, and a new output directory. The script has already used the default restore destination once.
@@ -71,7 +120,7 @@ The automated suite registers five independent folders and checks status for all
 
 ## Manage Profile acceptance
 
-Use a new terminal and an installed command built from the updated checkout. The following commands use disposable directories on Kali's Linux filesystem and a private catalog. The fixture supplies the display names `Research` and `Notes` to the wizard and reads the IDs that Linux Backup generates.
+Use a new terminal and an installed command built from the updated checkout. The following commands use disposable directories on Kali's Linux filesystem and a private catalog. The fixture supplies the display names `Research` and `Notes` to the wizard and reads the IDs that TraceBack generates.
 
 ```bash
 app="${PIPX_BIN_DIR:-$HOME/.local/bin}/linux-backup"

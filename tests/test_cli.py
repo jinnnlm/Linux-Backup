@@ -21,7 +21,7 @@ LINUX = sys.platform.startswith("linux")
 
 class HelpTests(unittest.TestCase):
     def test_help_and_argument_errors_without_config(self):
-        for command in ([], ["menu"], ["setup"], ["baseline"], ["audit"], ["backup"],
+        for command in ([], ["gui"], ["menu"], ["setup"], ["baseline"], ["audit"], ["backup"],
                         ["snapshots"], ["restore"], ["status"]):
             with self.subTest(command=command), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result:
                 main(["--config", "does-not-exist.json", *command, "--help"])
@@ -121,12 +121,12 @@ class SetupTests(TemporarySource):
         return "\n".join([str(source or self.source), str(repository or self.config.repository_dir),
                           str(self.config.restore_dir), floor, hours, ""])
 
-    def test_default_config_no_args_and_explicit_override_from_elsewhere(self):
+    def test_default_config_legacy_menu_and_explicit_override_from_elsewhere(self):
         (self.cwd / "config.json").write_text("decoy invalid config")
         self.assertEqual(self.invoke("setup", inputs=self.values()).returncode, 0)
         raw = json.loads(self.settings.read_text())
         self.assertEqual((raw["minimum_free_mib"], raw["overdue_hours"]), (100, 26))
-        result = self.invoke(inputs="1\n6\n7\n")
+        result = self.invoke("menu", inputs="1\n6\n7\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Select Backup Profile", result.stdout)
         self.assertIn("Default [default]", result.stdout)
@@ -179,7 +179,7 @@ class SetupTests(TemporarySource):
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.profile), "HOME": str(self.root)}), \
                 patch("builtins.input", side_effect=["a", "My notes", str(self.source), "", "yes", "q"]) as prompts, \
                 redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(main([]), 0)
+            self.assertEqual(main(["menu"]), 0)
         self.assertIn("profile number or action", prompts.call_args_list[0].args[0])
         self.assertIn("Saved Backup Profile: My notes", out.getvalue())
         self.assertIn("Menu closed", out.getvalue())
@@ -197,44 +197,70 @@ class SetupTests(TemporarySource):
 
     @unittest.skipUnless(os.environ.get("CIT244_TEST_INSTALLED"), "set CIT244_TEST_INSTALLED to a fresh pipx executable")
     def test_installed_entry_point_uses_xdg_from_another_directory(self):
-        executable = (os.environ["CIT244_TEST_INSTALLED"],)
-        self.assertEqual(self.invoke("--help", executable=executable).returncode, 0)
-        self.assertEqual(self.invoke("setup", inputs=self.values(), executable=executable).returncode, 0)
-        result = self.invoke(inputs="1\n6\n7\n", executable=executable)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Linux Backup", result.stdout)
-        self.assertIn("Select Backup Profile", result.stdout)
-        self.assertIn(f"Monitored folder: {self.source}", result.stdout)
+        legacy = Path(os.environ["CIT244_TEST_INSTALLED"])
+        self.assertEqual(self.invoke("setup", inputs=self.values(), executable=(legacy,)).returncode, 0)
+        for binary in (legacy, legacy.with_name("traceback")):
+            with self.subTest(binary=binary.name):
+                help_text = self.invoke("--help", executable=(binary,))
+                self.assertEqual(help_text.returncode, 0, help_text.stderr)
+                self.assertIn("TraceBack", help_text.stdout)
+                result = self.invoke("menu", inputs="1\n6\n7\n", executable=(binary,))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("TraceBack", result.stdout)
+                self.assertIn("Select Backup Profile", result.stdout)
+                self.assertIn(f"Monitored folder: {self.source}", result.stdout)
+                status = self.invoke("--profile", "default", "status", executable=(binary,))
+                self.assertEqual(status.returncode, 0, status.stderr)
+                self.assertIn(str(self.source), status.stdout)
+        for name in ("linux-backup-gui", "traceback-gui"):
+            with self.subTest(binary=name):
+                help_text = self.invoke("--help", executable=(legacy.with_name(name),))
+                self.assertEqual(help_text.returncode, 0, help_text.stderr)
+                self.assertIn("TraceBack", help_text.stdout)
+                self.assertIn("--profile", help_text.stdout)
+                self.assertIn("--config", help_text.stdout)
 
 
 @unittest.skipUnless(LINUX, "desktop launcher targets Linux")
 class LauncherTests(TemporarySource):
     def test_generates_absolute_paths_and_only_updates_its_own_launcher(self):
         script = ENTRY.parent / "scripts/install_launcher.py"
-        binary = self.root / "pipx bin 100%" / "linux-backup"
+        binary = self.root / "pipx bin 100%" / "linux-backup-gui"
         binary.parent.mkdir()
         binary.symlink_to(sys.executable)
+        branded = binary.with_name("traceback-gui")
+        branded.symlink_to(sys.executable)
         data = self.root / "desktop profile"
         apps = data / "applications"
         apps.mkdir(parents=True)
         other = apps / "unrelated.desktop"
         other.write_text("unchanged")
-        env = {**os.environ, "XDG_DATA_HOME": str(data)}
+        env = {**os.environ, "XDG_DATA_HOME": str(data), "PIPX_BIN_DIR": str(binary.parent)}
+        launcher = apps / "linux-backup.desktop"
+        launcher.write_text("# Managed by the Linux Backup launcher installer\n[Desktop Entry]\nName=Linux Backup\n")
 
-        def install(executable):
-            return subprocess.run([sys.executable, str(script), str(executable)], cwd=self.root,
+        def install(*arguments):
+            return subprocess.run([sys.executable, script, *arguments], cwd=self.root,
                                   env=env, text=True, capture_output=True, timeout=10)
 
         result = install(binary)
         self.assertEqual(result.returncode, 0, result.stderr)
-        launcher = apps / "linux-backup.desktop"
         content = launcher.read_text()
-        self.assertIn(f'Exec="{str(binary).replace("%", "%%")}"\n', content)
+        self.assertIn(f'Exec=/usr/bin/env "{str(binary).replace("%", "%%")}"\n', content)
         self.assertIn(f"TryExec={binary}\n", content)
-        self.assertIn("Name=Linux Backup\n", content)
-        self.assertIn("Terminal=true\n", content)
-        self.assertEqual(install(sys.executable).returncode, 0)
-        self.assertIn(f"TryExec={sys.executable}\n", launcher.read_text())
+        self.assertIn("Name=TraceBack\n", content)
+        self.assertIn("StartupWMClass=Linux Backup\n", content)
+        self.assertIn("Terminal=false\n", content)
+        icon = data / "linux-backup/traceback-icon.png"
+        self.assertIn(f"Icon={icon}\n", content)
+        master = ENTRY.parent / "integrity_backup/gui/resources/traceback-icon.png"
+        self.assertEqual(icon.read_bytes(), master.read_bytes())
+        self.assertEqual(install().returncode, 0)
+        self.assertIn(f"TryExec={branded}\n", launcher.read_text())
+        updated = launcher.read_bytes()
+        self.assertEqual(install().returncode, 0)
+        self.assertEqual(launcher.read_bytes(), updated)
+        self.assertEqual(set(apps.glob("*.desktop")), {launcher, other})
         self.assertEqual(other.read_text(), "unchanged")
         launcher.write_text("unmanaged entry")
         self.assertEqual(install(binary).returncode, 1)

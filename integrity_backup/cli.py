@@ -1,29 +1,27 @@
-"""Argparse and numbered menu front ends for the same terminal operations."""
+"""Application dispatch and legacy terminal interfaces."""
 import argparse
-from contextlib import contextmanager
-from dataclasses import dataclass
-from pathlib import Path
 import sys
 
-from . import service
-from .config import load_config, require_source, setup_config, validate_config
-from .coordination import check_paths, pending_record
+from . import DISPLAY_NAME, SUBTITLE, service
+from .config import setup_config, validate_config
+from .coordination import check_paths
 from .errors import AppError, RepositoryBusy
 from .management import execute_move, operation, rename_profile, review_move, show_plan
 from .manifests import atomic_json
-from .paths import disjoint, inside, no_symlinks, plain_file, user_path
+from .paths import inside, no_symlinks, plain_file, user_path
 from .presentation import audit_text, save_report, skipped_text, status_text
 from .profile_menu import add_profile, manage_profile, selector, show_details, show_profiles
 from .profiles import ProfileRegistry
 from .repository import Repository, require_linux
+from .targets import Target, guard_application_settings, guard_output
 from .reviews import audit_profiles, guard_restore_output, heading, overview, report_destination, save_profile_report
 
 
 def parser():
-    """Define the commands accepted by both entry points."""
+    """Define the commands shared across console entry points."""
     command = argparse.ArgumentParser(
-        description="Linux Backup — Linux File Integrity, Backup, and Recovery Utility",
-        epilog="Run without a subcommand to select a Backup Profile. Scheduled commands can use --profile ID.",
+        description=f"{DISPLAY_NAME} — {SUBTITLE}",
+        epilog="Run without a subcommand to open the desktop app. Scheduled commands can use --profile ID.",
     )
     target = command.add_mutually_exclusive_group()
     target.add_argument(
@@ -37,6 +35,7 @@ def parser():
     def add(name, description):
         return commands.add_parser(name, help=description, description=description)
 
+    add("gui", f"Open the {DISPLAY_NAME} desktop app")
     add("menu", "Select a Backup Profile or open the explicitly selected action menu")
     add("setup", "Create or deliberately replace a legacy or explicit configuration")
     profiles = add("profiles", "List, add, review, rename, or move storage for Backup Profiles")
@@ -45,7 +44,7 @@ def parser():
     profile_commands.add_parser("status", help="Read status metadata for all Backup Profiles")
     combined = profile_commands.add_parser("audit", help="Audit only the requested Backup Profiles")
     selection = combined.add_mutually_exclusive_group(required=True)
-    selection.add_argument("--ids", metavar="PROFILE_ID", nargs="+", help="Stable IDs from linux-backup profiles")
+    selection.add_argument("--ids", metavar="PROFILE_ID", nargs="+", help="Stable IDs listed by the profiles command")
     selection.add_argument("--all", action="store_true", help="Explicitly audit every registered Backup Profile")
     combined.add_argument("--report", metavar="REPORT_PATH", help="Save a combined report at a new, safe path")
     rename = profile_commands.add_parser("rename", help="Change a registered profile's display label")
@@ -117,19 +116,6 @@ def run_operation(config, command, *, replace=False, report=None,
         print(status_text(service.status(config)), end="")
 
 
-def guard_output(registry, value):
-    path = user_path(value).absolute()
-    no_symlinks(path)
-    path = path.resolve()
-    check_paths(registry.root, path)
-    guard_application_settings(registry, path)
-
-
-def guard_application_settings(registry, *paths):
-    if any(path is not None and not disjoint(path, item) for path in paths for item in registry.metadata_paths):
-        raise AppError("Repository and output paths must be separate from application settings.")
-
-
 MENU = {
     "1": ("baseline", "Create Baseline"),
     "2": ("audit", "Run Audit"),
@@ -142,45 +128,6 @@ MENU = {
     "9": ("switch", "Switch Profile"),
     "10": ("manage", "Manage Profile"),
 }
-
-
-@dataclass(frozen=True)
-class Target:
-    registry: ProfileRegistry
-    identity: str | None
-    filename: Path
-
-    @contextmanager
-    def open(self, *, check_source=True):
-        """Resolve the target while holding the lock for the full path use."""
-        registry = self.registry
-        with operation(registry):
-            entry = None
-            if self.identity is not None:
-                check_paths(registry.root, identity=self.identity)
-                entry = registry.find(self.identity)
-                check_paths(registry.root, *entry.paths, identity=self.identity)
-                config = registry.load(entry, check_source=False)
-            else:
-                try:
-                    path = self.filename.resolve()
-                except RuntimeError as exc:
-                    raise AppError(f"Cannot resolve configuration path: {self.filename}") from exc
-                pending = pending_record(registry.root)
-                if pending is not None:
-                    raw, move = pending
-                    known_files = [registry.config_path(move.identity)]
-                    if isinstance(raw.get("plan"), dict) and raw["plan"].get("alias") is not None:
-                        known_files.append(registry.legacy)
-                    if path in known_files:
-                        raise AppError(move.recovery_message())
-                check_paths(registry.root, self.filename, path)
-                config = load_config(self.filename, check_source=False)
-                check_paths(registry.root, config.source_dir, config.repository_dir, config.restore_dir)
-                guard_application_settings(registry, config.repository_dir, config.restore_dir)
-            if check_source:
-                require_source(config.source_dir)
-            yield config, entry
 
 
 def run_menu(target):
@@ -201,7 +148,7 @@ def run_menu(target):
     while True:
         with target.open(check_source=False) as (config, entry):
             menu_heading = heading(entry) if entry else f"Explicit Configuration\nSource: {config.source_dir}"
-        print("\nLinux Backup")
+        print(f"\n{DISPLAY_NAME}")
         print(menu_heading)
         for number, (_, label) in MENU.items():
             print(f"  {number}. {label}")
@@ -336,6 +283,10 @@ def main(argv=None):
         cli.error("setup configures a legacy JSON file. Use profiles add for a Backup Profile.")
     try:
         require_linux()
+        if command in (None, "gui"):
+            # Keep all Qt imports off the command, cron, and help paths.
+            from .gui.launch import launch
+            return launch(identity, selected)
         registry = ProfileRegistry()
         path = user_path(selected).absolute() if selected is not None else registry.legacy
 
@@ -344,13 +295,13 @@ def main(argv=None):
 
         if command == "profiles":
             return profiles_command(registry, args)
-        if command in (None, "menu") and selected is None and identity is None:
+        if command == "menu" and selected is None and identity is None:
             return select()
         if command == "setup":
             setup(registry, path)
             return 0
         target = Target(registry, identity, path)
-        if command in (None, "menu"):
+        if command == "menu":
             if run_menu(target):
                 return select()
         else:

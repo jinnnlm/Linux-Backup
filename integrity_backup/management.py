@@ -46,10 +46,14 @@ def _row(catalog, identity):
     return index, rows[index]
 
 
-def rename_profile(registry, identity, name, *, reviewed=None):
+def recovery_notice(message):
+    print(message, file=sys.stderr)
+
+
+def rename_profile(registry, identity, name, *, reviewed=None, announce=print, notify=recovery_notice):
     """Change only the catalog label, using the same normalized checks as add."""
     name = profile_name(name)
-    with operation(registry), registry.write_lock():
+    with operation(registry, notify=notify), registry.write_lock():
         check_paths(registry.root, changing_settings=True)
         entries = registry.entries()
         entry = registry.select_ids([identity], entries)[0]
@@ -61,9 +65,9 @@ def rename_profile(registry, identity, name, *, reviewed=None):
             index, row = _row(catalog, identity)
             catalog["profiles"][index] = {**row, "name": name}
             durable_text(registry.catalog, json_text(catalog))
-            print(f"Renamed {entry.name} to {name} [{identity}]. Storage paths are unchanged.")
+            announce(f"Renamed {entry.name} to {name} [{identity}]. Storage paths are unchanged.")
         else:
-            print(f"Display name is already {name} [{identity}].")
+            announce(f"Display name is already {name} [{identity}].")
 
 
 @dataclass(frozen=True)
@@ -297,9 +301,9 @@ def _build_plan(registry, move):
     return plan
 
 
-def review_move(registry, identity, key, destination, *, recover=True):
+def review_move(registry, identity, key, destination, *, recover=True, notify=recovery_notice):
     """Build a preview while paths are stable, then release locks for input."""
-    with operation(registry, recover=recover), registry.write_lock():
+    with operation(registry, recover=recover, notify=notify), registry.write_lock():
         check_paths(registry.root, identity=identity, changing_settings=True)
         current = registry.find(identity)
         value = user_path(destination).absolute()
@@ -424,7 +428,7 @@ def _recover(registry, raw, move):
     durable_remove(registry.root / PENDING)
 
 
-def _recover_pending(registry):
+def _recover_pending(registry, notify):
     """Run only under the outer exclusive lock and catalog write lock."""
     pending = pending_record(registry.root)
     if pending is not None:
@@ -434,11 +438,11 @@ def _recover_pending(registry):
         except (AppError, OSError) as exc:
             raise AppError(f"{move.recovery_message()} Recovery stopped: {exc}") from exc
         state = "completed" if raw["phase"] == "committed" else "rolled back"
-        print(f"Recovered storage relocation for [{move.identity}]: {state}.", file=sys.stderr)
+        notify(f"Recovered storage relocation for [{move.identity}]: {state}.")
 
 
 @contextmanager
-def operation(registry, *, recover=True):
+def operation(registry, *, recover=True, notify=recovery_notice):
     """Protect path loading through the last use, with no lock upgrade."""
     with operation_lock(registry.root):
         relocation_history(registry.root)
@@ -447,9 +451,9 @@ def operation(registry, *, recover=True):
             return
     try:
         with operation_lock(registry.root, exclusive=True), registry.write_lock():
-            _recover_pending(registry)
+            _recover_pending(registry, notify)
     except (AppError, OSError) as exc:
-        print(f"Recovery pending: {exc}", file=sys.stderr)
+        notify(f"Recovery pending: {exc}")
     with operation_lock(registry.root):
         # A malformed guard is unsafe for all operations. A validated pending
         # path still permits unrelated configs without consulting the catalog.
@@ -458,10 +462,10 @@ def operation(registry, *, recover=True):
         yield
 
 
-def execute_move(registry, move, reviewed):
+def execute_move(registry, move, reviewed, *, announce=print, notify=recovery_notice):
     """Write intent first and leave it in place across interruptions."""
     with operation_lock(registry.root, exclusive=True), registry.write_lock():
-        _recover_pending(registry)
+        _recover_pending(registry, notify)
         # A symlink introduced anywhere in the reviewed destination is unsafe.
         no_symlinks(move.new)
         current = _build_plan(registry, move)
@@ -493,5 +497,5 @@ def execute_move(registry, move, reviewed):
             detail = f" {move.recovery_message()}" if pending is not None else " Check status before retrying."
             raise AppError(f"Move did not finish cleanly: {exc}.{detail}") from exc
     result = "No files were moved." if reviewed.inode is None else "Storage directory moved."
-    print(f"{result} [{move.identity}]\n  From: {move.old or 'Not configured'}\n  To: {move.new}")
-    print(f"Inspect status and snapshots with --profile {move.identity}, then restore a sample file.")
+    announce(f"{result} [{move.identity}]\n  From: {move.old or 'Not configured'}\n  To: {move.new}")
+    announce(f"Inspect status and snapshots with --profile {move.identity}, then restore a sample file.")

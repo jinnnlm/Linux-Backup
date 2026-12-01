@@ -17,11 +17,25 @@ from .scanner import digest_stream, scan
 MIB = 1024 * 1024
 
 
-def create_baseline(config, *, replace=False):
+def baseline_revision(repo):
+    """Identify the approved file shown in a review, including the absent state."""
+    no_symlinks(repo.baseline_path)
+    try:
+        info = repo.baseline_path.stat()
+    except FileNotFoundError:
+        return ()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def create_baseline(config, *, replace=False, expected_revision=None):
     """Record explicit approval independently of the snapshot history."""
     repo = Repository(config)
     with repo.lock():
         no_symlinks(repo.baseline_path)
+        # GUI confirmations take place before locking. Check approval again
+        # while holding the writer lock, including runs from other processes.
+        if expected_revision is not None and baseline_revision(repo) != expected_revision:
+            raise AppError("The approved baseline changed since review. Review it again.")
         if repo.baseline_path.exists() and not replace:
             raise AppError("A baseline already exists. Review the source, then use baseline --replace intentionally.")
         scanned = scan(config.source_dir)
@@ -50,7 +64,7 @@ def compare_files(approved, current, snapshots=()):
         if categories:
             for category in categories:
                 totals[category] += 1
-            match = None
+            match = matched_digest = None
             recovery = "No approved baseline version"
             if before is not None:
                 recovery = "No matching snapshot"
@@ -59,12 +73,15 @@ def compare_files(approved, current, snapshots=()):
                     saved = snapshot["files"].get(path)
                     if saved and saved["sha256"] == before["sha256"] and saved["mode"] == before["mode"]:
                         match = snapshot["id"]
+                        matched_digest = saved["sha256"]
                         recovery = "Approved version available"
                         break
             changes.append({
                 "path": path,
                 "categories": categories,
                 "snapshot_id": match,
+                "baseline_sha256": before["sha256"] if before is not None else None,
+                "snapshot_sha256": matched_digest,
                 "recovery": recovery,
             })
     return {
@@ -179,15 +196,9 @@ def backup(config):
         return result
 
 
-def restore(config, identity, path, output_dir):
-    """Verify one recorded regular file and publish an independent copy."""
-    require_linux()
-    name = relative_file(path)
-    repo = Repository(config)
-    saved = repo.snapshot(identity)
-    entry = saved["files"].get(name)
-    if entry is None:
-        raise AppError(f"File is not recorded in this snapshot: {name}")
+def restore_destination(config, name, output_dir):
+    """Resolve and validate the path displayed during restore review."""
+    name = relative_file(name)
     output = user_path(output_dir).absolute()
     no_symlinks(output)
     output = output.resolve()
@@ -198,6 +209,19 @@ def restore(config, identity, path, output_dir):
     no_symlinks(destination)
     if destination.exists():
         raise AppError(f"Output already exists; choose another output directory: {destination}")
+    return output, destination
+
+
+def restore(config, identity, path, output_dir):
+    """Verify one recorded regular file and publish an independent copy."""
+    require_linux()
+    name = relative_file(path)
+    repo = Repository(config)
+    saved = repo.snapshot(identity)
+    entry = saved["files"].get(name)
+    if entry is None:
+        raise AppError(f"File is not recorded in this snapshot: {name}")
+    output, destination = restore_destination(config, name, output_dir)
     source_root = repo.snapshots_dir / identity / "data"
     source_file = source_root / name
     no_symlinks(source_file)
@@ -248,15 +272,17 @@ def restore(config, identity, path, output_dir):
                 os.close(destination_fd)
 
 
-def status(config):
+def status(config, *, recent=0):
     """Summarize capacity, approval, backup age, and the latest attempt."""
     repo = Repository(config)
     snapshots = repo.snapshots()
     latest = snapshots[0] if snapshots else None
     available = free_space(repo.root)
     baseline_error = None
+    baseline_time = None
     try:
         base = repo.baseline()
+        baseline_time = base["created_at"]
         baseline_state = f"Trusted baseline ready (approved at {base['created_at']})"
     except BaselineMissing as exc:
         baseline_state = f"Baseline missing. {exc}"
@@ -274,6 +300,7 @@ def status(config):
         "source_dir": str(config.source_dir),
         "repository_dir": str(config.repository_dir),
         "baseline_state": baseline_state,
+        "baseline_time": baseline_time,
         "baseline_error": baseline_error,
         "free_mib": free_mib,
         "minimum_free_mib": config.minimum_free_mib,
@@ -283,4 +310,5 @@ def status(config):
         "overdue": overdue,
         "overdue_hours": config.overdue_hours,
         "attempt": repo.latest_attempt(),
+        "recent": tuple((item["created_at"], item["id"]) for item in snapshots[:recent]),
     }

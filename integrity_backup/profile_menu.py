@@ -3,12 +3,13 @@ from pathlib import Path
 import shlex
 import sys
 
+from . import DISPLAY_NAME
 from .config import DEFAULT_MINIMUM_FREE_MIB, DEFAULT_OVERDUE_HOURS, validate_config
 from .coordination import check_paths
 from .errors import AppError
 from .management import (LABELS, execute_move, operation, rename_profile, review_move, show_plan,
                          suggested_folder)
-from .profiles import new_id, profile_name, storage_prefix
+from .profiles import new_id, profile_name, suggested_storage
 from .reviews import audit_profiles, heading, load_review_profile, overview
 
 
@@ -29,11 +30,11 @@ def add_profile(registry):
     identity = new_id()
     # Suggest names only during creation. Later operations use saved paths so
     # existing ID-only, imported, and custom directories keep their data.
-    folder = f"{storage_prefix(name)}-{identity}"
+    repository, restore = suggested_storage(name, identity)
     raw = {
         "source_dir": source,
-        "repository_dir": str(Path.home() / "Backups/LinuxBackup" / folder),
-        "restore_dir": str(Path.home() / "Recovered/LinuxBackup" / folder),
+        "repository_dir": str(repository),
+        "restore_dir": str(restore),
         "minimum_free_mib": DEFAULT_MINIMUM_FREE_MIB,
         "overdue_hours": DEFAULT_OVERDUE_HOURS,
     }
@@ -173,7 +174,7 @@ def selector(registry, action_menu):
     while True:
         with operation(registry):
             entries = registry.entries()
-        print("\nSelect Backup Profile")
+        print(f"\n{DISPLAY_NAME} — Select Backup Profile")
         show_profiles(entries, numbered=True)
         print("  A. Add Backup Profile\n  S. View All Profiles Status\n  U. Audit Selected Profiles\n"
               "  M. Manage Profile\n  Q. Exit")

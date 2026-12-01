@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shlex
 
+from . import DISPLAY_NAME
 from .errors import AppError
 from .paths import disjoint, no_symlinks, user_path
 
@@ -118,7 +119,7 @@ def setup_config(path: Path, *, inspect, publish) -> Config | None:
             print("Setup cancelled.")
             return None
 
-    print(f"Linux Backup setup. Relative directory paths start at {path.parent}.")
+    print(f"{DISPLAY_NAME} setup. Relative directory paths start at {path.parent}.")
     raw = {
         "source_dir": input("Existing source directory: "),
         "repository_dir": input("Separate backup repository: "),

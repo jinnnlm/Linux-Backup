@@ -1,17 +1,19 @@
 # Design document
 
-**Linux Backup — Linux File Integrity, Backup, and Recovery Utility**  
+**TraceBack — File Integrity, Backup & Recovery**
+
 Jim Lloyd Mondragon, Shiela Mae Nonescan, Allysseus Durban, and Keana Rose Andoque  
 CIT 244 / BSIT-4A · December 04, 2026 · jimlloyd.mondragon@wvsu.edu.ph
 
 ## Problem and objective
 
-A shared Linux workspace can lose approved work when a file is deleted, edited, or given different access permissions. The latest backup may contain the edited version. The utility records the version a user approves, finds the corresponding stored version after a change, and exports a verified copy. A student can use the same operation from a numbered menu, a terminal command, or a scheduled backup job.
+A shared Linux workspace can lose approved work when a file is deleted, edited, or given different access permissions. The latest backup may contain the edited version. The utility records the version a user approves, finds the corresponding stored version after a change, and exports a verified copy. The desktop window supports everyday use, and explicit terminal commands and cron share the same backup engine.
 
 ## Functional requirements
 
 | Operation | User-visible result |
 | --- | --- |
+| Desktop launch | Open Overview with no arguments, from the applications menu, or through the explicit `gui` command. |
 | Backup Profile selection | Register distinct existing directories, choose by display name, and switch or inspect details. CLI jobs use stable IDs. |
 | Manage Profile | Rename a display label or relocate one profile storage location without changing its ID or source. Preview and confirm before applying changes. |
 | Baseline | Approve the current set of regular files and modes. Replacing approval requires `--replace` or explicit menu confirmation. |
@@ -28,9 +30,14 @@ Each Backup Profile covers one local Linux source and one local repository. Mult
 ```mermaid
 flowchart TD
   cron[User cron] --> cli[Argparse commands]
-  installed[Installed linux-backup] --> cli
+  installed[Installed TraceBack commands] --> cli
   source[Python source entry point] --> cli
-  desktop[Desktop terminal launcher] --> installed
+  desktop[Applications menu] --> gui[Qt Widgets desktop]
+  cli -->|default or gui| gui
+  gui --> worker[One background request]
+  worker --> adapter[Structured desktop adapter]
+  adapter --> operations
+  adapter --> management
   cli --> selector[Backup Profile selector and catalog]
   selector --> menu[One profile action menu]
   selector --> management[Manage Profile]
@@ -50,7 +57,19 @@ flowchart TD
   verification --> published[Publish verified snapshot]
 ```
 
-`pyproject.toml` exposes `integrity_backup.cli:main` as `linux-backup`. `file_audit_backup.py` calls the same function. Argparse handles validation and rejects incompatible flags before loading data. `profile_menu.py` handles the selector and wizard. `profiles.py` owns the catalog. `reviews.py` calls the same `service.py` operations as the single-profile menu and CLI. `presentation.py` formats results and atomically publishes reports. `config.py` validates paths and thresholds. The service uses `scanner.py`, `repository.py`, `manifests.py`, and `paths.py`. The desktop launcher still starts `linux-backup` in a terminal. The legacy and profile demos use separate fixtures.
+`pyproject.toml` maps the `traceback` and `linux-backup` commands to the same CLI and the `traceback-gui` and `linux-backup-gui` commands to the same GUI entry point. The checkout script also dispatches through argparse. Qt loads lazily on the GUI path after dependency and platform checks. `targets.py` provides shared target resolution, and `desktop.py` adapts typed requests and structured results. `profiles.py` owns the catalog, `reviews.py` handles observations and guarded reports, and `service.py` uses the scanner, repository, manifest, and path primitives.
+
+`integrity_backup/__init__.py` supplies the display name, icon filename, and stable Qt and desktop identities. The runtime reads the PNG from the installed package and paints it through `QIcon`. The launcher updates `linux-backup.desktop` in place and uses a persistent, per-user copy of the same PNG. Qt exposes TraceBack as the display name while preferences still read the explicit `gui-preferences.ini` under the current profile registry root. [Qt display and desktop properties](https://doc.qt.io/qtforpython-6/PySide6/QtGui/QGuiApplication.html) · [QSettings](https://doc.qt.io/qtforpython-6/PySide6/QtCore/QSettings.html)
+
+## Desktop interactions and state
+
+The Qt main window uses four stacked pages under one persistent header. Fixed page controls surround expanding tables and the recovery splitter. Sort/filter models map view indexes to source rows with stable profile, snapshot, and file keys. Literal, case-insensitive search uses cached row text. Hidden selections clear without selecting a replacement. A worker accepts one task and delivers completion on the Qt thread. Snapshot and file responses must still match the session, profile, and visible selection that requested them before binding to widgets.
+
+The table model supplies the same alignment role for each column's header and cells. The header and cell delegate paint text against a shared inset, with the sort marker on the opposite edge. A flexible text column takes spare viewport width until it is manually resized. Sort keys use recorded instants and numeric counts or byte sizes. A failed snapshot refresh clears its earlier action targets and keeps the diagnostic visible.
+
+Review dialogs collect intent before submitting to the engine. Baseline replacement rechecks approval under the repository writer lock. Restore review binds a stable target, a snapshot manifest, and the final output path. The shared restore verifier checks the manifest, bytes, mode, and output again before publishing. Storage review passes the existing plan to the durable relocation engine. The GUI never reads confirmation from the terminal.
+
+The overview reads repository metadata and the latest attempt records. A recent verified backup and a later failed attempt can both appear. Audits record bounded observations with start/finish times, raw category counts, and available baseline and matched-snapshot file digests. Result filtering changes the view of that batch. Original-value fields and table copy actions use the mapped source data. Theme and geometry use a separate XDG preferences file, and startup goes to Overview. Original icons, Inter Variable and its license, and offline help load through package resources outside the checkout.
 
 ## Configuration and repository layout
 
@@ -124,7 +143,8 @@ The audit resolves the entire requested selection to ordered, deduplicated stabl
 
 | User requirement | Command or implementation | Verification |
 | --- | --- | --- |
-| Install and open the menu from any directory | `pyproject.toml`, `cli.main`, `menu` | Installed-entry regression and isolated pipx exercise. |
+| Install and open the GUI or explicit commands from any directory | `pyproject.toml`, `cli.main`, `gui/launch.py` | Installed-entry and packaged resource checks; explicit menu and headless dispatch regressions. |
+| Confirm requests and keep the desktop responsive | `gui/dialogs.py`, `gui/workers.py`, `desktop.py` | Qt tests cover validation, approval, concurrent submissions, context changes, and safe window close. |
 | Add, inspect and switch Backup Profiles | `profiles add`, `profile_menu.selector`, `ProfileRegistry` | Five-source registry test, duplicate and overlap checks, switch and details, failed publication and writer contention tests. |
 | Suggest readable storage and retain existing paths | `profiles.storage_prefix`, `profile_menu.add_profile`, `ProfileRegistry.load` | Prefix bounds and punctuation, Unicode fallback, distinct IDs after prefix collisions, and live audit against an existing ID-only snapshot. |
 | Keep legacy and scheduled targets stable | `ProfileRegistry.register_legacy`, `--profile`, `--config` | Real-rsync legacy and fixed-target regressions, relative paths, and explicit config operation with a corrupt catalog. |
@@ -136,7 +156,8 @@ The audit resolves the entire requested selection to ordered, deduplicated stabl
 | List and recover one approved file safely | `snapshots`, `restore`, `service.restore`, `paths.open_directory` | Real restore tests, invalid paths, overwrite refusal, damaged data, older format support, and menu confirmation. |
 | Report current backup health | `status`, `service.status`, `Repository.latest_attempt` | Initial status runs without a content scan. Low-space checks distinguish a failed attempt from the last verified backup, and a malformed legacy log is rejected. |
 | Review multiple Backup Profiles | `profiles status`, `profiles audit`, `reviews.py` | Five-row read-only overview, subset and all audits, partial outcomes, interruption, safe report publication, and real-rsync isolated recovery. |
-| Launch from the applications menu | `scripts/install_launcher.py` | Launcher generation and safe update tested. Opening the final entry in Kali's desktop requires a live VM. |
+| Launch from the applications menu | `scripts/install_launcher.py` | Entry generation checks absolute executables, escaped paths, a packaged icon, and `Terminal=false`. Kali Xfce acceptance needs the live VM. |
+| Align tables and retain useful ordering | `gui/widgets.py`, `gui/pages.py` | Offscreen sorting and resizing regression, plus measured rendered text insets and Wayland captures. |
 | Schedule jobs and gather reproducible evidence | `scripts/demo.sh`, `scripts/profile_demo.sh`, per-profile crontab instructions | Both Linux demos and noninteractive commands checked. A scheduler-triggered run in Kali is a separate presentation check. |
 | Install a published revision | `pyproject.toml`, README maintainer workflow | Isolated pipx installation checks the reviewed checkout. Repeat from a fresh GitHub clone after pushing the revision. |
 

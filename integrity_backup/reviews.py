@@ -1,13 +1,15 @@
 """Read-only status and audit reviews across explicitly chosen Backup Profiles."""
 import os
+from dataclasses import dataclass
 
 from . import service
-from .config import require_source
+from .config import Config, require_source
 from .coordination import check_paths
 from .errors import AppError, RepositoryBusy
 from .manifests import utc_now
 from .paths import disjoint, inside, no_symlinks, user_path
 from .presentation import audit_text, publish_report, status_text
+from .profiles import Profile
 
 
 def heading(entry):
@@ -22,6 +24,45 @@ def failure_code(current, error):
 def load_review_profile(registry, entry, *, check_source=True):
     check_paths(registry.root, *entry.paths, identity=entry.id)
     return registry.load(entry, check_source=check_source)
+
+
+@dataclass(frozen=True)
+class Observation:
+    entry: Profile
+    started: str
+    finished: str
+    config: Config | None = None
+    result: dict | None = None
+    error: Exception | None = None
+    incomplete: bool = False
+
+    def text(self):
+        if self.incomplete:
+            return "Incomplete — interrupted or not run"
+        if self.error is not None:
+            return f"ERROR — not evaluated: {self.error}"
+        return audit_text(self.result).rstrip()
+
+
+def observe_audit(entry, load, *, started=None):
+    """Return one audit observation without formatting or terminal input."""
+    started = started or utc_now()
+    try:
+        config = load(entry)
+        result = service.audit(config)
+    except (AppError, OSError) as exc:
+        return Observation(entry, started, utc_now(), error=exc)
+    return Observation(entry, started, utc_now(), config=config, result=result)
+
+
+def observation_report(observations):
+    """Export the exact observations shown in the desktop results."""
+    lines = ["Selected Backup Profiles Audit",
+             "Each observation describes what was found when that profile was checked."]
+    for item in observations:
+        lines.extend(("", heading(item.entry), f"Observation started: {item.started}", item.text(),
+                      f"Observation finished: {item.finished}"))
+    return "\n".join(lines) + "\n"
 
 
 def overview(registry, entries):
@@ -122,17 +163,18 @@ def audit_profiles(registry, selected, report=None, *, entries):
         emit(f"Selected: {entry.name} [{entry.id}] — {str(entry.source)!r}")
     try:
         for entry in targets:
-            emit(f"\n{heading(entry)}\nObservation started: {utc_now()}")
-            try:
-                result = service.audit(load_review_profile(registry, entry))
-                emit(audit_text(result).rstrip())
+            started = utc_now()
+            emit(f"\n{heading(entry)}\nObservation started: {started}")
+            item = observe_audit(entry, lambda target: load_review_profile(registry, target), started=started)
+            emit(item.text())
+            if item.error is None:
+                result = item.result
                 counts = ", ".join(f"{kind} {count}" for kind, count in result["totals"].items())
                 outcome = f"OK — {result['changed_paths']} unique changed paths, {counts}"
-            except (AppError, OSError) as exc:
-                code = failure_code(code, exc)
-                outcome = f"ERROR — not evaluated: {exc}"
-                emit(outcome)
-            emit(f"Observation finished: {utc_now()}")
+            else:
+                code = failure_code(code, item.error)
+                outcome = item.text()
+            emit(f"Observation finished: {item.finished}")
             summary.append(f"{entry.name} [{entry.id}]: {outcome}")
     except KeyboardInterrupt:
         emit("\nAudit interrupted. The following results are incomplete:")

@@ -1,5 +1,6 @@
 """Repository identity, completed manifests, advisory locking, and attempt log."""
 from contextlib import contextmanager
+from collections import deque
 import json
 import os
 import sys
@@ -112,6 +113,10 @@ class Repository:
 
     def latest_attempt(self):
         """Read the latest outcome, including the legacy log when needed."""
+        return next(iter(self.recent_attempts(1)), None)
+
+    def recent_attempts(self, limit):
+        """Read a bounded number of recent attempts in newest-first order."""
         self.check_identity()
         attempts = self.root / "attempts"
         no_symlinks(attempts)
@@ -119,25 +124,26 @@ class Repository:
             if not attempts.is_dir():
                 raise AppError(f"Expected an attempt metadata directory: {attempts}")
             # Ignore temporary metadata files while a new attempt is being written.
-            latest = max((p for p in attempts.glob("*.json") if not p.name.startswith(".")), default=None)
-            if latest is not None:
-                return self._validate_attempt(read_json(latest))
+            recent = sorted((p for p in attempts.glob("*.json") if not p.name.startswith(".")),
+                            reverse=True)[:limit]
+            if recent:
+                return [self._validate_attempt(read_json(path)) for path in recent]
 
         # Read older repositories' append log until this version records an attempt.
         log = self.root / "attempts.jsonl"
         no_symlinks(log)
         if not log.exists():
-            return None
-        last = None
+            return []
+        recent = deque(maxlen=limit)
         try:
             plain_file(log)  # Malformed metadata such as a FIFO must not block status.
             with log.open(encoding="utf-8") as stream:
                 for line in stream:
                     if line.strip():
-                        last = self._validate_attempt(json.loads(line))
+                        recent.appendleft(self._validate_attempt(json.loads(line)))
         except (ValueError, OSError) as exc:
             raise AppError(f"Invalid backup attempt log: {exc}") from exc
-        return last
+        return list(recent)
 
     def _validate_attempt(self, record):
         if (not isinstance(record, dict) or record.get("version") != VERSION

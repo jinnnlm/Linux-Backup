@@ -45,6 +45,13 @@ def new_id():
     return uuid4().hex[:12]
 
 
+def suggested_storage(name, identity):
+    """Suggest a per-profile leaf using the user label and full stable ID."""
+    folder = f"{storage_prefix(name)}-{identity}"
+    return (Path.home() / "Backups/LinuxBackup" / folder,
+            Path.home() / "Recovered/LinuxBackup" / folder)
+
+
 def path_values(config):
     return tuple(getattr(config, key) for key in PATH_KEYS)
 
@@ -93,7 +100,7 @@ class ProfileRegistry:
     @property
     def metadata_paths(self):
         return (self.legacy, self.catalog, *(self.root / name for name in
-                (".profiles.lock", "profiles", LOCK, PENDING, HISTORY)))
+                (".profiles.lock", "profiles", "gui-preferences.ini", LOCK, PENDING, HISTORY)))
 
     def entries(self):
         """Read a stable list without touching profile sources or backup data."""
@@ -184,15 +191,25 @@ class ProfileRegistry:
         return config
 
     def _publish(self, entry, config, entries):
-        self._check_isolation(entry, entries)
-        check_paths(self.root, *entry.paths, changing_settings=True)
-        Repository(config).check_identity()
+        self._check_registration(entry, config, entries)
         # Readers see the catalog entry only after the complete config exists.
         # A failed catalog write may leave an unlisted settings file, never a
         # dangling catalog entry. A retry uses another generated ID.
         target = self.config_path(entry.id)
         atomic_json(target, settings(config), replace=False)
         atomic_json(self.catalog, {"version": 1, "profiles": [p.record() for p in (*entries, entry)]})
+
+    def _check_registration(self, entry, config, entries):
+        self._check_isolation(entry, entries)
+        check_paths(self.root, *entry.paths, changing_settings=True)
+        Repository(config).check_identity()
+
+    def preview_add(self, identity, name, config):
+        """Check a proposed registration without publishing settings."""
+        self.config_path(identity)
+        entry = Profile(identity, profile_name(name), *path_values(config))
+        self._check_registration(entry, config, self.entries())
+        return entry
 
     def add(self, identity, name, config):
         with self.write_lock():
